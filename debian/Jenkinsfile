@@ -17,7 +17,7 @@ String[] distributions = [
 			// 'ubuntu:jammy',
 			// 'ubuntu:noble',
 			// 'ubuntu:resolute',
-			'debian:forky',
+			// 'debian:forky', // Disabled: debian:forky excluded until deps are available
 ]
 
 String vendor = 'vitexsoftware'
