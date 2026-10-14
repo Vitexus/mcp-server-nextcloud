@@ -44,7 +44,12 @@ def configure_talk_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         title="List Talk Conversations",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("talk.read")
     @instrument_tool
@@ -70,7 +75,12 @@ def configure_talk_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         title="Get Talk Conversation",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("talk.read")
     @instrument_tool
@@ -88,7 +98,12 @@ def configure_talk_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         title="Get Talk Messages",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("talk.read")
     @instrument_tool
@@ -134,7 +149,12 @@ def configure_talk_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         title="List Talk Conversation Participants",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("talk.read")
     @instrument_tool
@@ -161,7 +181,12 @@ def configure_talk_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         title="Send Talk Message",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("talk.write")
     @instrument_tool
@@ -198,7 +223,12 @@ def configure_talk_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         title="Mark Talk Conversation as Read",
-        annotations=ToolAnnotations(idempotentHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("talk.write")
     @instrument_tool

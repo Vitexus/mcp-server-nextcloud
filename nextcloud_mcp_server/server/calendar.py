@@ -88,7 +88,12 @@ def configure_calendar_tools(mcp: FastMCP):
     # Calendar tools
     @mcp.tool(
         title="List Calendars",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("calendar.read")
     @instrument_tool
@@ -102,7 +107,12 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Calendar Event",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("calendar.write")
     @instrument_tool
@@ -220,7 +230,12 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Calendar Events",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("calendar.read")
     @instrument_tool
@@ -350,7 +365,12 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Calendar Event",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("calendar.read")
     @instrument_tool
@@ -366,7 +386,12 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Update Calendar Event",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("calendar.write")
     @instrument_tool
@@ -470,7 +495,10 @@ def configure_calendar_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Calendar Event",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("calendar.write")
@@ -499,7 +527,12 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Meeting",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("calendar.write")
     @instrument_tool
@@ -569,7 +602,12 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Upcoming Events",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("calendar.read")
     @instrument_tool
@@ -632,7 +670,12 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Find Availability",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("calendar.read")
     @instrument_tool
@@ -716,7 +759,12 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Bulk Calendar Operations",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("calendar.write")
     @instrument_tool
@@ -1004,7 +1052,12 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Manage Calendar",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("calendar.write")
     @instrument_tool
@@ -1077,7 +1130,12 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Todo Tasks",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("todo.read", "calendar.read")
     @instrument_tool
@@ -1126,7 +1184,12 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Todo Task",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("todo.write", "calendar.read")
     @instrument_tool
@@ -1181,7 +1244,12 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Update Todo Task",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("todo.write", "calendar.read")
     @instrument_tool
@@ -1257,6 +1325,8 @@ def configure_calendar_tools(mcp: FastMCP):
             # with a fresh timestamp, so the same inputs produce a different card.
             idempotentHint=False,
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
         ),
     )
     @require_scopes("todo.write", "calendar.read")
@@ -1298,7 +1368,10 @@ def configure_calendar_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Todo Task",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("todo.write", "calendar.read")
@@ -1335,7 +1408,12 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Search Todo Tasks",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("todo.read", "calendar.read")
     @instrument_tool

@@ -781,7 +781,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Deck Boards",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("deck.read")
     @with_links
@@ -794,7 +799,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Deck Board",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("deck.read")
     @with_links
@@ -829,7 +839,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Deck Stacks",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("deck.read")
     @with_links
@@ -920,7 +935,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Deck Stack",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("deck.read")
     @with_links
@@ -1008,7 +1028,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Archived Deck Stacks",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("deck.read")
     @with_links
@@ -1074,7 +1099,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Deck Cards",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("deck.read")
     @with_links
@@ -1153,7 +1183,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Deck Board Overview",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("deck.read")
     @with_links
@@ -1251,7 +1286,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Deck Card",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("deck.read")
     @with_links
@@ -1266,7 +1306,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Deck Labels",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("deck.read")
     @instrument_tool
@@ -1279,7 +1324,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Deck Label",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("deck.read")
     @instrument_tool
@@ -1293,7 +1343,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Deck Board",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("deck.write")
     @instrument_tool
@@ -1314,7 +1369,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Deck Stack",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("deck.write")
     @instrument_tool
@@ -1334,7 +1394,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Update Deck Stack",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("deck.write")
     @instrument_tool
@@ -1365,7 +1430,10 @@ def configure_deck_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Deck Stack",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("deck.write")
@@ -1391,7 +1459,12 @@ def configure_deck_tools(mcp: FastMCP):
     # Card Tools
     @mcp.tool(
         title="Create Deck Card",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("deck.write")
     @with_links
@@ -1429,7 +1502,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Update Deck Card",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("deck.write")
     @with_links
@@ -1488,7 +1566,10 @@ def configure_deck_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Deck Card",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("deck.write")
@@ -1519,7 +1600,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Archive Deck Card",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("deck.write")
     @with_links
@@ -1546,7 +1632,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Unarchive Deck Card",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("deck.write")
     @with_links
@@ -1573,7 +1664,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Reorder Deck Card",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("deck.write")
     @with_links
@@ -1614,7 +1710,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Move Deck Card to Another Board",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("deck.write")
     @with_links
@@ -1677,7 +1778,12 @@ def configure_deck_tools(mcp: FastMCP):
     # Label Tools
     @mcp.tool(
         title="Create Deck Label",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("deck.write")
     @instrument_tool
@@ -1697,7 +1803,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Update Deck Label",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("deck.write")
     @instrument_tool
@@ -1728,7 +1839,10 @@ def configure_deck_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Deck Label",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("deck.write")
@@ -1754,7 +1868,12 @@ def configure_deck_tools(mcp: FastMCP):
     # Card-Label Assignment Tools
     @mcp.tool(
         title="Assign Label to Deck Card",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("deck.write")
     @with_links
@@ -1782,7 +1901,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Remove Label from Deck Card",
-        annotations=ToolAnnotations(idempotentHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("deck.write")
     @with_links
@@ -1811,7 +1935,12 @@ def configure_deck_tools(mcp: FastMCP):
     # Card-User Assignment Tools
     @mcp.tool(
         title="Assign User to Deck Card",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("deck.write")
     @with_links
@@ -1840,7 +1969,10 @@ def configure_deck_tools(mcp: FastMCP):
     @mcp.tool(
         title="Unassign User from Deck Card",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("deck.write")
@@ -1870,7 +2002,12 @@ def configure_deck_tools(mcp: FastMCP):
     # Card Dependency Tools
     @mcp.tool(
         title="Add Dependent Card to Deck Card",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("deck.write")
     @require_capability("deck", min_version="1.18.0")
@@ -1911,7 +2048,10 @@ def configure_deck_tools(mcp: FastMCP):
     @mcp.tool(
         title="Remove Dependent Card from Deck Card",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("deck.write")
@@ -1952,7 +2092,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Deck Card Comments",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("deck.read")
     @instrument_tool
@@ -2006,7 +2151,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Deck Card Comment",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("deck.write")
     @instrument_tool
@@ -2088,7 +2238,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Update Deck Card Comment",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("deck.write")
     @instrument_tool
@@ -2138,7 +2293,10 @@ def configure_deck_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Deck Card Comment",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("deck.write")
@@ -2180,7 +2338,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Attach File to Deck Card",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("deck.write", "files.read")
     @instrument_tool
@@ -2225,7 +2388,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Attach Note to Deck Card",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("deck.write", "files.read", "notes.read")
     @instrument_tool
@@ -2265,7 +2433,12 @@ def configure_deck_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Deck Card Attachments",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("deck.read")
     @instrument_tool
@@ -2290,7 +2463,10 @@ def configure_deck_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Deck Card Attachment",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("deck.write")

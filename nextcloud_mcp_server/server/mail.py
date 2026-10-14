@@ -94,7 +94,12 @@ def configure_mail_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Mail Accounts",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("mail.read")
     @instrument_tool
@@ -119,7 +124,12 @@ def configure_mail_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Mail Mailboxes",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("mail.read")
     @instrument_tool
@@ -154,7 +164,12 @@ def configure_mail_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Mail Messages",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("mail.read")
     @instrument_tool
@@ -231,7 +246,12 @@ def configure_mail_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Mail Message",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("mail.read")
     @instrument_tool
@@ -285,6 +305,8 @@ def configure_mail_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             idempotentHint=False,  # Stages a new outbox entry each call (ADR-017)
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
         ),
     )
     @require_scopes("mail.send")
@@ -359,7 +381,12 @@ def configure_mail_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Mail Attachment",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("mail.read")
     @instrument_tool
@@ -405,7 +432,12 @@ def configure_mail_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Mail Message Source",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("mail.read")
     @instrument_tool
@@ -436,6 +468,8 @@ def configure_mail_tools(mcp: FastMCP):
             # Same inputs -> same end state (a flag set twice stays set).
             idempotentHint=True,
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
         ),
     )
     @require_scopes("mail.write")
@@ -502,6 +536,8 @@ def configure_mail_tools(mcp: FastMCP):
             # that already resolves to the same IMAP label.
             idempotentHint=True,
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
         ),
     )
     @require_scopes("mail.write")
@@ -538,6 +574,8 @@ def configure_mail_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             idempotentHint=True,  # Re-tagging a tagged message is a no-op
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
         ),
     )
     @require_scopes("mail.write")
@@ -570,6 +608,8 @@ def configure_mail_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             idempotentHint=True,  # Removing an absent tag leaves the same state
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
         ),
     )
     @require_scopes("mail.write")
@@ -605,6 +645,8 @@ def configure_mail_tools(mcp: FastMCP):
             # app -- see test_move_message_between_mailboxes.
             idempotentHint=False,
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
         ),
     )
     @require_scopes("mail.write")
@@ -644,6 +686,7 @@ def configure_mail_tools(mcp: FastMCP):
             # expunges it permanently. Verified against a live Mail app.
             idempotentHint=False,
             openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("mail.write")

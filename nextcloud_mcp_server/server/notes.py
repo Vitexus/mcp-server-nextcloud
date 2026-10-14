@@ -91,6 +91,8 @@ def configure_notes_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             idempotentHint=False,  # Multiple calls create multiple notes
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
         ),
     )
     @require_scopes("notes.write")
@@ -145,6 +147,8 @@ def configure_notes_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             idempotentHint=False,  # Requires etag which changes = not idempotent
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
         ),
     )
     @require_scopes("notes.write")
@@ -218,6 +222,8 @@ def configure_notes_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             idempotentHint=False,  # Each call adds content = not idempotent
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
         ),
     )
     @require_scopes("notes.write")
@@ -276,6 +282,8 @@ def configure_notes_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             readOnlyHint=True,  # Search doesn't modify data
             openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("notes.read")
@@ -330,6 +338,8 @@ def configure_notes_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             readOnlyHint=True,  # Read operation only
             openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("notes.read")
@@ -367,6 +377,8 @@ def configure_notes_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             readOnlyHint=True,  # Read operation only
             openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("notes.read")
@@ -421,6 +433,7 @@ def configure_notes_tools(mcp: FastMCP):
             destructiveHint=True,  # Permanently deletes data
             idempotentHint=True,  # Deleting deleted note = same end state
             openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("notes.write")

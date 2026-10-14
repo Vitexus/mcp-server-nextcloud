@@ -184,6 +184,8 @@ def configure_webdav_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             readOnlyHint=True,
             openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("files.read")
@@ -244,6 +246,8 @@ def configure_webdav_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             readOnlyHint=True,
             openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("files.read")
@@ -445,6 +449,8 @@ def configure_webdav_tools(mcp: FastMCP):
             # changes) -- mirroring nc_notes_update_note's etag-guarded update.
             idempotentHint=False,
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
         ),
     )
     @require_scopes("files.write")
@@ -548,6 +554,8 @@ def configure_webdav_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             idempotentHint=True,  # Creating existing dir returns 405 = same end state
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
         ),
     )
     @require_scopes("files.write")
@@ -582,6 +590,7 @@ def configure_webdav_tools(mcp: FastMCP):
             destructiveHint=True,  # Permanently deletes data
             idempotentHint=True,  # Deleting deleted resource = same end state
             openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("files.write")
@@ -612,6 +621,8 @@ def configure_webdav_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             idempotentHint=False,  # Moving changes source and dest
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
         ),
     )
     @require_scopes("files.write")
@@ -683,6 +694,8 @@ def configure_webdav_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             idempotentHint=False,  # Creates new resource each time
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
         ),
     )
     @require_scopes("files.write")
@@ -754,6 +767,8 @@ def configure_webdav_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             readOnlyHint=True,
             openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("files.read")
@@ -873,6 +888,8 @@ def configure_webdav_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             readOnlyHint=True,
             openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("files.read")
@@ -917,6 +934,8 @@ def configure_webdav_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             readOnlyHint=True,
             openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("files.read")
@@ -961,6 +980,8 @@ def configure_webdav_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             readOnlyHint=True,
             openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("files.read")
@@ -1002,6 +1023,8 @@ def configure_webdav_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             readOnlyHint=True,
             openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("files.read")
@@ -1051,6 +1074,8 @@ def configure_webdav_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             idempotentHint=False,  # Each call adds another comment
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
         ),
     )
     @require_scopes("files.write")

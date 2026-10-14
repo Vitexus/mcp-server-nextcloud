@@ -46,6 +46,8 @@ def register_auth_tools(mcp: FastMCP) -> None:
         annotations=ToolAnnotations(
             idempotentHint=False,
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
         ),
     )
     @require_scopes("openid")
@@ -221,6 +223,7 @@ def register_auth_tools(mcp: FastMCP) -> None:
             readOnlyHint=True,
             idempotentHint=True,
             openWorldHint=True,
+            destructiveHint=False,
         ),
     )
     @require_scopes("openid")
@@ -371,6 +374,8 @@ def register_auth_tools(mcp: FastMCP) -> None:
         annotations=ToolAnnotations(
             idempotentHint=False,
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
         ),
     )
     @require_scopes("openid")

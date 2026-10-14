@@ -73,7 +73,12 @@ def configure_cookbook_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Import Recipe from URL",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("cookbook.write")
     @instrument_tool
@@ -134,7 +139,12 @@ def configure_cookbook_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Recipes",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("cookbook.read")
     @instrument_tool
@@ -163,7 +173,12 @@ def configure_cookbook_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Recipe",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("cookbook.read")
     @instrument_tool
@@ -192,7 +207,12 @@ def configure_cookbook_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Recipe",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("cookbook.write")
     @instrument_tool
@@ -275,7 +295,12 @@ def configure_cookbook_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Update Recipe",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("cookbook.write")
     @instrument_tool
@@ -369,7 +394,10 @@ def configure_cookbook_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Recipe",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("cookbook.write")
@@ -409,7 +437,12 @@ def configure_cookbook_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Search Recipes",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("cookbook.read")
     @instrument_tool
@@ -449,7 +482,12 @@ def configure_cookbook_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Recipe Categories",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("cookbook.read")
     @instrument_tool
@@ -480,7 +518,12 @@ def configure_cookbook_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Recipes in Category",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("cookbook.read")
     @instrument_tool
@@ -520,7 +563,12 @@ def configure_cookbook_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Recipe Keywords",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("cookbook.read")
     @instrument_tool
@@ -549,7 +597,12 @@ def configure_cookbook_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Recipes with Keywords",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("cookbook.read")
     @instrument_tool
@@ -587,7 +640,12 @@ def configure_cookbook_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Set Cookbook Configuration",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("cookbook.write")
     @instrument_tool
@@ -634,7 +692,12 @@ def configure_cookbook_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Reindex Recipes",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("cookbook.write")
     @instrument_tool

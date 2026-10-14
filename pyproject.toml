@@ -181,6 +181,7 @@ dev = [
 ]
 
 [project.scripts]
+mcp-server-nextcloud = "nextcloud_mcp_server.cli:cli"
 nextcloud-mcp-server = "nextcloud_mcp_server.cli:cli"
 
 [project.optional-dependencies]

@@ -54,7 +54,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Collectives",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("collectives.read")
     @instrument_tool
@@ -72,7 +77,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Collective Pages",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("collectives.read")
     @instrument_tool
@@ -96,7 +106,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Collective Page",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("collectives.read")
     @instrument_tool
@@ -144,7 +159,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Search Collective Pages",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("collectives.read")
     @instrument_tool
@@ -172,7 +192,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Collective Tags",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("collectives.read")
     @instrument_tool
@@ -194,7 +219,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Trashed Collective Pages",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("collectives.read")
     @instrument_tool
@@ -218,7 +248,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Trashed Collectives",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("collectives.read")
     @instrument_tool
@@ -244,7 +279,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Collective",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("collectives.write")
     @instrument_tool
@@ -269,7 +309,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Set Collective Emoji",
-        annotations=ToolAnnotations(idempotentHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("collectives.write")
     @instrument_tool
@@ -301,7 +346,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Trash Collective",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("collectives.write")
     @instrument_tool
@@ -329,7 +379,10 @@ def configure_collectives_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Collective",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=False, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("collectives.write")
@@ -359,7 +412,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Restore Collective",
-        annotations=ToolAnnotations(idempotentHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("collectives.write")
     @instrument_tool
@@ -385,7 +443,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Collective Page",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("collectives.write")
     @instrument_tool
@@ -418,7 +481,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Move Collective Page",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("collectives.write")
     @instrument_tool
@@ -459,7 +527,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Trash Collective Page",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("collectives.write")
     @instrument_tool
@@ -490,7 +563,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Restore Collective Page",
-        annotations=ToolAnnotations(idempotentHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("collectives.write")
     @instrument_tool
@@ -518,7 +596,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Set Collective Page Emoji",
-        annotations=ToolAnnotations(idempotentHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("collectives.write")
     @instrument_tool
@@ -550,7 +633,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Collective Tag",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("collectives.write")
     @instrument_tool
@@ -574,7 +662,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Assign Tag to Collective Page",
-        annotations=ToolAnnotations(idempotentHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("collectives.write")
     @instrument_tool
@@ -602,7 +695,12 @@ def configure_collectives_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Remove Tag from Collective Page",
-        annotations=ToolAnnotations(idempotentHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("collectives.write")
     @instrument_tool

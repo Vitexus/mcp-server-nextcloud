@@ -611,6 +611,8 @@ def register_oauth_tools(mcp):
         annotations=ToolAnnotations(
             idempotentHint=False,  # Creates new OAuth session each time
             openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
         ),
     )
     @require_scopes("openid")
@@ -627,6 +629,7 @@ def register_oauth_tools(mcp):
             destructiveHint=True,  # Removes stored access tokens
             idempotentHint=True,  # Revoking revoked access = same end state
             openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("openid")
@@ -642,6 +645,8 @@ def register_oauth_tools(mcp):
         annotations=ToolAnnotations(
             readOnlyHint=True,  # Only checks status, doesn't modify
             openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("openid")
@@ -660,6 +665,8 @@ def register_oauth_tools(mcp):
         annotations=ToolAnnotations(
             readOnlyHint=True,  # Checking status doesn't modify state
             openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("openid")

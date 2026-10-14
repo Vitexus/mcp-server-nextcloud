@@ -90,7 +90,9 @@ def configure_semantic_tools(mcp: FastMCP):
         title="Semantic Search",
         annotations=ToolAnnotations(
             readOnlyHint=True,  # Search doesn't modify data
-            openWorldHint=True,  # Queries external Nextcloud service
+            openWorldHint=True,  # Queries external Nextcloud service,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("semantic.read")
@@ -953,6 +955,8 @@ def configure_semantic_tools(mcp: FastMCP):
         annotations=ToolAnnotations(
             readOnlyHint=True,  # Only checks status
             openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
         ),
     )
     @require_scopes("semantic.read")

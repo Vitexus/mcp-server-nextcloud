@@ -216,7 +216,12 @@ def configure_contacts_tools(mcp: FastMCP):
     # Contacts tools
     @mcp.tool(
         title="List Address Books",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("contacts.read")
     @instrument_tool
@@ -240,7 +245,12 @@ def configure_contacts_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Contacts",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("contacts.read")
     @instrument_tool
@@ -263,7 +273,12 @@ def configure_contacts_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Search Contacts",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("contacts.read")
     @instrument_tool
@@ -345,7 +360,12 @@ def configure_contacts_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Address Book",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("contacts.write")
     @instrument_tool
@@ -366,7 +386,10 @@ def configure_contacts_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Address Book",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("contacts.write")
@@ -378,7 +401,12 @@ def configure_contacts_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Contact",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("contacts.write")
     @instrument_tool
@@ -418,7 +446,10 @@ def configure_contacts_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Contact",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("contacts.write")
@@ -437,7 +468,12 @@ def configure_contacts_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Update Contact",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("contacts.write")
     @instrument_tool

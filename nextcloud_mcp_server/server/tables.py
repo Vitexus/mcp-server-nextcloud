@@ -15,7 +15,12 @@ def configure_tables_tools(mcp: FastMCP):
     # Tables tools
     @mcp.tool(
         title="List Tables",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("tables.read")
     @instrument_tool
@@ -28,7 +33,12 @@ def configure_tables_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Table Schema",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("tables.read")
     @instrument_tool
@@ -39,7 +49,12 @@ def configure_tables_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Read Table Rows",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("tables.read")
     @instrument_tool
@@ -55,7 +70,12 @@ def configure_tables_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Insert Table Row",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("tables.write")
     @instrument_tool
@@ -69,7 +89,12 @@ def configure_tables_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Update Table Row",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("tables.write")
     @instrument_tool
@@ -84,7 +109,10 @@ def configure_tables_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Table Row",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("tables.write")

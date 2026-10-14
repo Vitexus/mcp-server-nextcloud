@@ -8,7 +8,7 @@ case "$1" in
         mcprack server create mcp-server-nextcloud \
           --label 'Nextcloud MCP Server' \
           --transport stdio \
-          --command /usr/bin/nextcloud-mcp-server \
+          --command /usr/bin/mcp-server-nextcloud \
           --arg run --arg --transport --arg stdio \
           --category debian \
           --enabled" || true

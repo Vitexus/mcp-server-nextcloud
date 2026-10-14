@@ -32,7 +32,12 @@ def configure_news_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List News Folders",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("news.read")
     @instrument_tool
@@ -57,7 +62,12 @@ def configure_news_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List News Feeds",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("news.read")
     @instrument_tool
@@ -90,7 +100,12 @@ def configure_news_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List News Items",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("news.read")
     @instrument_tool
@@ -164,7 +179,12 @@ def configure_news_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get News Item",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("news.read")
     @instrument_tool
@@ -202,7 +222,12 @@ def configure_news_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Starred News Items",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("news.read")
     @instrument_tool
@@ -255,7 +280,12 @@ def configure_news_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Unread News Items",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("news.read")
     @instrument_tool
@@ -308,7 +338,12 @@ def configure_news_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get News Feed Health",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("news.read")
     @instrument_tool
@@ -355,7 +390,12 @@ def configure_news_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get News App Status",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("news.read")
     @instrument_tool

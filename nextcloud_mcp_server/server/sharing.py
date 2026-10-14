@@ -88,7 +88,12 @@ def configure_sharing_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Share",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("sharing.write")
     @instrument_tool
@@ -158,7 +163,12 @@ def configure_sharing_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Public Download Link",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=False,
+        ),
     )
     @require_scopes("sharing.write")
     @instrument_tool
@@ -222,7 +232,10 @@ def configure_sharing_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Share",
         annotations=ToolAnnotations(
-            destructiveHint=True, idempotentHint=True, openWorldHint=True
+            destructiveHint=True,
+            idempotentHint=True,
+            openWorldHint=True,
+            readOnlyHint=False,
         ),
     )
     @require_scopes("sharing.write")
@@ -246,7 +259,12 @@ def configure_sharing_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Get Share Details",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("sharing.write")
     @instrument_tool
@@ -268,7 +286,12 @@ def configure_sharing_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Shares",
-        annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            readOnlyHint=True,
+            openWorldHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+        ),
     )
     @require_scopes("sharing.write")
     @instrument_tool
@@ -293,7 +316,12 @@ def configure_sharing_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Update Share",
-        annotations=ToolAnnotations(idempotentHint=False, openWorldHint=True),
+        annotations=ToolAnnotations(
+            idempotentHint=False,
+            openWorldHint=True,
+            readOnlyHint=False,
+            destructiveHint=True,
+        ),
     )
     @require_scopes("sharing.write")
     @instrument_tool
