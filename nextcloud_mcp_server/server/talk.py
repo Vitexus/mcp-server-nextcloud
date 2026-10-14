@@ -3,18 +3,25 @@
 import logging
 import uuid
 
-from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from nextcloud_mcp_server.auth import require_scopes
+from nextcloud_mcp_server.capabilities import require_capability
 from nextcloud_mcp_server.context import get_client
 from nextcloud_mcp_server.models.talk import (
+    AddParticipantResponse,
+    CreateConversationResponse,
     GetConversationResponse,
     ListConversationsResponse,
     ListMessagesResponse,
     ListParticipantsResponse,
     MarkAsReadResponse,
+    ReactionsResponse,
     SendMessageResponse,
+    TalkParticipantSource,
+    TalkRoomType,
 )
 from nextcloud_mcp_server.observability.metrics import instrument_tool
 
@@ -30,26 +37,21 @@ def _validate_message_text(message: str) -> None:
     # Reject both empty strings and whitespace-only strings — spreed
     # would happily post the latter as a visually-blank message.
     if not message or not message.strip():
-        raise ValueError("Message text must not be empty or whitespace-only")
+        raise ToolError("Message text must not be empty or whitespace-only")
     if len(message) > _MESSAGE_MAX_LENGTH:
-        raise ValueError(
+        raise ToolError(
             f"Message too long: {len(message)} characters (max {_MESSAGE_MAX_LENGTH})"
         )
 
 
-def configure_talk_tools(mcp: FastMCP) -> None:
+def configure_talk_tools(mcp: MCPServer) -> None:
     """Configure Nextcloud Talk (spreed) MCP tools."""
 
     # Read tools
 
     @mcp.tool(
         title="List Talk Conversations",
-        annotations=ToolAnnotations(
-            readOnlyHint=True,
-            openWorldHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-        ),
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
     )
     @require_scopes("talk.read")
     @instrument_tool
@@ -75,12 +77,7 @@ def configure_talk_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         title="Get Talk Conversation",
-        annotations=ToolAnnotations(
-            readOnlyHint=True,
-            openWorldHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-        ),
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
     )
     @require_scopes("talk.read")
     @instrument_tool
@@ -98,12 +95,7 @@ def configure_talk_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         title="Get Talk Messages",
-        annotations=ToolAnnotations(
-            readOnlyHint=True,
-            openWorldHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-        ),
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
     )
     @require_scopes("talk.read")
     @instrument_tool
@@ -149,12 +141,7 @@ def configure_talk_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         title="List Talk Conversation Participants",
-        annotations=ToolAnnotations(
-            readOnlyHint=True,
-            openWorldHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-        ),
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
     )
     @require_scopes("talk.read")
     @instrument_tool
@@ -181,12 +168,7 @@ def configure_talk_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         title="Send Talk Message",
-        annotations=ToolAnnotations(
-            idempotentHint=False,
-            openWorldHint=True,
-            readOnlyHint=False,
-            destructiveHint=False,
-        ),
+        annotations=ToolAnnotations(idempotent_hint=False, open_world_hint=True),
     )
     @require_scopes("talk.write")
     @instrument_tool
@@ -223,12 +205,7 @@ def configure_talk_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         title="Mark Talk Conversation as Read",
-        annotations=ToolAnnotations(
-            idempotentHint=True,
-            openWorldHint=True,
-            readOnlyHint=False,
-            destructiveHint=False,
-        ),
+        annotations=ToolAnnotations(idempotent_hint=True, open_world_hint=True),
     )
     @require_scopes("talk.write")
     @instrument_tool
@@ -252,4 +229,197 @@ def configure_talk_tools(mcp: FastMCP) -> None:
             message="Conversation marked as read",
             conversation_token=token,
             last_read_message=last_read_message,
+        )
+
+    @mcp.tool(
+        title="Create Talk Conversation",
+        annotations=ToolAnnotations(idempotent_hint=False, open_world_hint=True),
+    )
+    @require_scopes("talk.write")
+    @instrument_tool
+    async def talk_create_conversation(
+        ctx: Context,
+        room_name: str | None = None,
+        room_type: TalkRoomType = 2,
+        invite: str | None = None,
+    ) -> CreateConversationResponse:
+        """Create a new Talk conversation (room).
+
+        Args:
+            room_name: Display name for the room. Required for a group (2) or
+                public (3) room. Omit it for a one-to-one room, which spreed
+                names after the other participant.
+            room_type: 2 for a group room (default), 3 for a public room, 1 for
+                a one-to-one room.
+            invite: User or group ID to add at creation time. Required for a
+                one-to-one room, where it is the other participant and is what
+                defines the room. Optional otherwise.
+        """
+        if room_type == 1:
+            # A one-to-one room is defined by who is in it, not by a name --
+            # spreed accepts the create with no roomName at all. Without an
+            # invite there is no second participant, so there is no room.
+            if not invite or not invite.strip():
+                raise ToolError(
+                    "invite is required for a one-to-one room (room_type=1): "
+                    "the other participant is what identifies the room"
+                )
+        elif not room_name or not room_name.strip():
+            raise ToolError(
+                f"room_name is required for room_type={room_type} and must not "
+                "be empty or whitespace-only"
+            )
+
+        client = await get_client(ctx)
+        conversation = await client.talk.create_conversation(
+            room_type=room_type,
+            room_name=room_name,
+            invite=invite,
+        )
+        return CreateConversationResponse(conversation=conversation)
+
+    @mcp.tool(
+        title="Add Talk Participant",
+        annotations=ToolAnnotations(
+            # Adding someone already in the room succeeds as a no-op (verified
+            # against Talk 22.0.17), so repeating the call leaves the same state.
+            idempotent_hint=True,
+            open_world_hint=True,
+        ),
+    )
+    @require_scopes("talk.write")
+    @instrument_tool
+    async def talk_add_participant(
+        ctx: Context,
+        token: str,
+        participant: str,
+        source: TalkParticipantSource = "users",
+    ) -> AddParticipantResponse:
+        """Add a participant to a group or public Talk conversation.
+
+        A one-to-one conversation cannot take additional participants -- the
+        server rejects that with a room-type error.
+
+        Args:
+            token: Conversation token.
+            participant: Identifier to add, interpreted according to `source`.
+            source: Where the identifier comes from - "users" (default),
+                "groups", "emails", "circles", or "federated_users".
+        """
+        if not participant or not participant.strip():
+            raise ToolError("participant must not be empty or whitespace-only")
+
+        client = await get_client(ctx)
+        await client.talk.add_participant(token, participant, source=source)
+        return AddParticipantResponse(
+            conversation_token=token,
+            participant=participant,
+            source=source,
+            message=f"Added {participant} ({source}) to the conversation",
+        )
+
+    @mcp.tool(
+        title="List Talk Message Reactions",
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
+    )
+    @require_scopes("talk.read")
+    @require_capability("spreed", feature="reactions")
+    @instrument_tool
+    async def talk_list_reactions(
+        ctx: Context,
+        token: str,
+        message_id: int,
+        reaction: str | None = None,
+    ) -> ReactionsResponse:
+        """List the reactions on a Talk chat message, grouped by emoji.
+
+        Args:
+            token: Conversation token.
+            message_id: ID of the message to read reactions from.
+            reaction: Optional single emoji to filter to.
+        """
+        client = await get_client(ctx)
+        reactions = await client.talk.list_reactions(
+            token, message_id, reaction=reaction
+        )
+        return ReactionsResponse(
+            conversation_token=token,
+            message_id=message_id,
+            reactions=reactions,
+            distinct_emoji=len(reactions),
+        )
+
+    @mcp.tool(
+        title="React to Talk Message",
+        annotations=ToolAnnotations(
+            # Reactions are a set: reacting twice with the same emoji leaves the
+            # same state (spreed answers 201 then 200).
+            idempotent_hint=True,
+            open_world_hint=True,
+        ),
+    )
+    @require_scopes("talk.write")
+    @require_capability("spreed", feature="reactions")
+    @instrument_tool
+    async def talk_react(
+        ctx: Context,
+        token: str,
+        message_id: int,
+        reaction: str,
+    ) -> ReactionsResponse:
+        """React to a Talk chat message with an emoji.
+
+        Returns the message's reactions after the change, so the caller does
+        not need a follow-up read.
+
+        Args:
+            token: Conversation token.
+            message_id: ID of the message to react to.
+            reaction: The emoji to react with.
+        """
+        client = await get_client(ctx)
+        reactions = await client.talk.add_reaction(token, message_id, reaction)
+        return ReactionsResponse(
+            conversation_token=token,
+            message_id=message_id,
+            reactions=reactions,
+            distinct_emoji=len(reactions),
+        )
+
+    @mcp.tool(
+        title="Remove Talk Message Reaction",
+        annotations=ToolAnnotations(
+            destructive_hint=True,
+            # Same end state when repeated, though the server reports the second
+            # removal as a 404 rather than a no-op.
+            idempotent_hint=True,
+            open_world_hint=True,
+        ),
+    )
+    @require_scopes("talk.write")
+    @require_capability("spreed", feature="reactions")
+    @instrument_tool
+    async def talk_remove_reaction(
+        ctx: Context,
+        token: str,
+        message_id: int,
+        reaction: str,
+    ) -> ReactionsResponse:
+        """Remove the user's own reaction from a Talk chat message.
+
+        Removing a reaction the user has not made is reported by the server as
+        a not-found error rather than succeeding silently.
+
+        Args:
+            token: Conversation token.
+            message_id: ID of the message to remove the reaction from.
+            reaction: The emoji to remove.
+        """
+        client = await get_client(ctx)
+        reactions = await client.talk.remove_reaction(token, message_id, reaction)
+        return ReactionsResponse(
+            conversation_token=token,
+            message_id=message_id,
+            reactions=reactions,
+            distinct_emoji=len(reactions),
         )

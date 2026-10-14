@@ -2,27 +2,56 @@ import datetime as dt
 import logging
 from typing import Any, Optional
 
-from mcp.server.fastmcp import Context, FastMCP
+import httpx
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from nextcloud_mcp_server.auth import require_scopes
+from nextcloud_mcp_server.client.dav_errors import DavPreconditionFailed
 from nextcloud_mcp_server.context import get_client
 from nextcloud_mcp_server.models.calendar import (
+    AvailabilitySlot,
     Calendar,
     CalendarEventSummary,
+    CalendarReadError,
     CompleteTodoResponse,
     DeleteEventResponse,
     DeleteTodoResponse,
+    FindAvailabilityResponse,
     ListCalendarsResponse,
     ListEventsResponse,
     ListTodosResponse,
     Reminder,
     Todo,
     UpcomingEventsResponse,
+    UpdateTodoResponse,
 )
 from nextcloud_mcp_server.observability.metrics import instrument_tool
 
 logger = logging.getLogger(__name__)
+
+
+def _stale_etag_error(uid: str, e: DavPreconditionFailed) -> ToolError:
+    """Turn a 412 into something the caller can act on.
+
+    ``DavPreconditionFailed`` reaches an MCP client as an httpx status error
+    naming a CalDAV URL -- accurate, and useless for deciding what to do. The
+    only recovery is to re-read, re-apply and retry, so the message says that
+    and names the tool that actually returns a current ETag.
+    """
+    detail = e.dav_message or "it was modified after that ETag was read"
+    # debug, not warning: a caller losing a write race is the guard working,
+    # not a fault. It is logged at all because the refusal is otherwise
+    # invisible server-side -- and concurrent-write contention is exactly the
+    # kind of thing you end up reconstructing from logs after the fact.
+    logger.debug("Stale ETag on todo %s: %s", uid, detail)
+    return ToolError(
+        f"Todo {uid} was not updated: {detail}. Another client changed it "
+        "since you read it. Re-read the todo with nc_calendar_list_todos to "
+        "get its current etag, re-apply your changes on top of that copy, and "
+        "retry."
+    )
 
 
 def _reminders_to_dicts(reminders: list[Reminder]) -> list[dict[str, Any]]:
@@ -78,22 +107,18 @@ def _event_dict_to_summary(event: dict) -> CalendarEventSummary:
         description=event.get("description") or None,
         categories=categories,
         status=event.get("status"),
+        transp=event.get("transp"),
         calendar_name=event.get("calendar_name"),
         calendar_display_name=event.get("calendar_display_name")
         or event.get("calendar_name"),
     )
 
 
-def configure_calendar_tools(mcp: FastMCP):
+def configure_calendar_tools(mcp: MCPServer):
     # Calendar tools
     @mcp.tool(
         title="List Calendars",
-        annotations=ToolAnnotations(
-            readOnlyHint=True,
-            openWorldHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-        ),
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
     )
     @require_scopes("calendar.read")
     @instrument_tool
@@ -107,12 +132,7 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Calendar Event",
-        annotations=ToolAnnotations(
-            idempotentHint=False,
-            openWorldHint=True,
-            readOnlyHint=False,
-            destructiveHint=False,
-        ),
+        annotations=ToolAnnotations(idempotent_hint=False, open_world_hint=True),
     )
     @require_scopes("calendar.write")
     @instrument_tool
@@ -230,12 +250,7 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="List Calendar Events",
-        annotations=ToolAnnotations(
-            readOnlyHint=True,
-            openWorldHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-        ),
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
     )
     @require_scopes("calendar.read")
     @instrument_tool
@@ -278,7 +293,7 @@ def configure_calendar_tools(mcp: FastMCP):
         # to invent a throwaway value. It stays required otherwise — falling back
         # to a default calendar would silently search the wrong one.
         if not search_all_calendars and not calendar_name.strip():
-            raise ValueError(
+            raise ToolError(
                 "calendar_name is required when search_all_calendars is False"
             )
 
@@ -326,12 +341,14 @@ def configure_calendar_tools(mcp: FastMCP):
         if location_contains is not None:
             filters["location_contains"] = location_contains
 
+        failures: list[dict[str, str]] = []
         if search_all_calendars:
             # Search across all calendars with filters
             events = await client.calendar.search_events_across_calendars(
                 start_datetime=start_datetime,
                 end_datetime=end_datetime,
                 filters=filters if filters else None,
+                failures=failures,
             )
             events = events[:limit]
         else:
@@ -361,16 +378,12 @@ def configure_calendar_tools(mcp: FastMCP):
             start_date=start_date or None,
             end_date=end_date or None,
             total_found=len(summaries),
+            errors=[CalendarReadError(**f) for f in failures],
         )
 
     @mcp.tool(
         title="Get Calendar Event",
-        annotations=ToolAnnotations(
-            readOnlyHint=True,
-            openWorldHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-        ),
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
     )
     @require_scopes("calendar.read")
     @instrument_tool
@@ -386,12 +399,7 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Update Calendar Event",
-        annotations=ToolAnnotations(
-            idempotentHint=False,
-            openWorldHint=True,
-            readOnlyHint=False,
-            destructiveHint=True,
-        ),
+        annotations=ToolAnnotations(idempotent_hint=False, open_world_hint=True),
     )
     @require_scopes("calendar.write")
     @instrument_tool
@@ -495,10 +503,7 @@ def configure_calendar_tools(mcp: FastMCP):
     @mcp.tool(
         title="Delete Calendar Event",
         annotations=ToolAnnotations(
-            destructiveHint=True,
-            idempotentHint=True,
-            openWorldHint=True,
-            readOnlyHint=False,
+            destructive_hint=True, idempotent_hint=True, open_world_hint=True
         ),
     )
     @require_scopes("calendar.write")
@@ -527,12 +532,7 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Meeting",
-        annotations=ToolAnnotations(
-            idempotentHint=False,
-            openWorldHint=True,
-            readOnlyHint=False,
-            destructiveHint=False,
-        ),
+        annotations=ToolAnnotations(idempotent_hint=False, open_world_hint=True),
     )
     @require_scopes("calendar.write")
     @instrument_tool
@@ -547,6 +547,7 @@ def configure_calendar_tools(mcp: FastMCP):
         location: str = "",
         description: str = "",
         reminder_minutes: int = 15,
+        timezone: str = "",
     ):
         """Quick meeting creation with smart defaults
 
@@ -570,11 +571,22 @@ def configure_calendar_tools(mcp: FastMCP):
             location: Meeting location
             description: Meeting description/agenda
             reminder_minutes: Minutes before meeting to send reminder (default: 15)
+            timezone: IANA timezone ``date``/``time`` are expressed in (e.g.
+                ``"Europe/Amsterdam"``). Defaults to the user's Nextcloud
+                timezone setting. Only if that is unset or unreadable is the
+                meeting stored as floating local time.
 
         Returns:
             Dict with meeting creation result
         """
         client = await get_client(ctx)
+
+        if not timezone:
+            try:
+                timezone = await client.users.get_current_user_timezone()
+            except (httpx.HTTPError, KeyError, ValueError) as e:
+                # Fail open: a floating meeting beats no meeting.
+                logger.warning("Could not read the user's timezone: %s", e)
 
         # Combine date and time for start_datetime
         start_datetime = f"{date}T{time}:00"
@@ -596,18 +608,14 @@ def configure_calendar_tools(mcp: FastMCP):
             "status": "CONFIRMED",
             "priority": 5,
             "privacy": "PUBLIC",
+            "timezone": timezone,
         }
 
         return await client.calendar.create_event(calendar_name, event_data)
 
     @mcp.tool(
         title="Get Upcoming Events",
-        annotations=ToolAnnotations(
-            readOnlyHint=True,
-            openWorldHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-        ),
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
     )
     @require_scopes("calendar.read")
     @instrument_tool
@@ -623,6 +631,7 @@ def configure_calendar_tools(mcp: FastMCP):
         now = dt.datetime.now()
         end_datetime = now + dt.timedelta(days=days_ahead)
 
+        failures: list[dict[str, str]] = []
         if calendar_name:
             # Get events from specific calendar
             events = await client.calendar.get_calendar_events(
@@ -635,28 +644,12 @@ def configure_calendar_tools(mcp: FastMCP):
             for event in events:
                 event["calendar_name"] = calendar_name
         else:
-            # Get events from all calendars
-            all_calendars = await client.calendar.list_calendars()
-            all_events = []
-
-            for calendar in all_calendars:
-                try:
-                    cal_events = await client.calendar.get_calendar_events(
-                        calendar_name=calendar["name"],
-                        start_datetime=now,
-                        end_datetime=end_datetime,
-                        limit=limit,
-                    )
-                    for event in cal_events:
-                        event["calendar_name"] = calendar["name"]
-                        event["calendar_display_name"] = calendar["display_name"]
-                    all_events.extend(cal_events)
-                except Exception as e:
-                    logger.warning(
-                        "Error getting events from calendar %s: %s", calendar["name"], e
-                    )
-                    continue
-
+            all_events = await client.calendar.search_events_across_calendars(
+                start_datetime=now,
+                end_datetime=end_datetime,
+                limit=limit,
+                failures=failures,
+            )
             # Sort by start time and limit
             all_events.sort(key=lambda x: x.get("start_datetime", ""))
             events = all_events[:limit]
@@ -666,16 +659,12 @@ def configure_calendar_tools(mcp: FastMCP):
             events=summaries,
             days_ahead=days_ahead,
             calendar_name=calendar_name or None,
+            errors=[CalendarReadError(**f) for f in failures],
         )
 
     @mcp.tool(
         title="Find Availability",
-        annotations=ToolAnnotations(
-            readOnlyHint=True,
-            openWorldHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-        ),
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
     )
     @require_scopes("calendar.read")
     @instrument_tool
@@ -688,41 +677,51 @@ def configure_calendar_tools(mcp: FastMCP):
         business_hours_only: bool = True,
         exclude_weekends: bool = True,
         preferred_times: str = "",  # Comma-separated time ranges like "09:00-12:00,14:00-17:00"
-    ):
+        include_all_day: bool = False,
+        timezone: str = "",  # IANA name, e.g. "Europe/Amsterdam"
+    ) -> FindAvailabilityResponse:
         """Find available time slots for scheduling meetings.
 
-        This tool intelligently analyzes existing calendar events to find free time slots
-        that work for all specified attendees within the given constraints.
+        Analyses the events in your calendars (and, for any attendees given,
+        their free/busy as reported by the server) and returns the gaps that
+        are long enough. Slots are *maximal* free windows: a free morning comes
+        back once as a single long slot, not as a grid of candidate start
+        times, so pick any sub-range of at least duration_minutes from one.
+
+        Not everything on a calendar consumes time. Events marked free
+        (TRANSP:TRANSPARENT), cancelled events, and calendars set to "never
+        show me as busy" are ignored. All-day events are ignored too unless
+        include_all_day is set, because birthdays, name days and subscribed
+        holiday feeds would otherwise blank out whole working days.
 
         Args:
             duration_minutes: Required duration for the meeting in minutes
-            attendees: Comma-separated list of attendee email addresses to check availability for
-            date_range_start: Start date for availability search (YYYY-MM-DD)
-            date_range_end: End date for availability search (YYYY-MM-DD)
-            business_hours_only: Only suggest slots during business hours (9 AM - 5 PM)
-            exclude_weekends: Skip weekends when finding availability
-            preferred_times: Preferred time ranges as "HH:MM-HH:MM" (comma-separated)
+            attendees: Comma-separated attendee email addresses whose free/busy
+                should also be checked (RFC 6638, which requires a server that
+                answers scheduling requests for them)
+            date_range_start: Start date for availability search (YYYY-MM-DD),
+                defaulting to now. Never searches into the past.
+            date_range_end: End date for availability search (YYYY-MM-DD),
+                defaulting to a week after the start
+            business_hours_only: Only suggest slots between 09:00 and 17:00
+            exclude_weekends: Skip Saturdays and Sundays
+            preferred_times: Preferred time ranges as "HH:MM-HH:MM"
+                (comma-separated). When given, these replace business hours
+                rather than narrowing them. Overlapping ranges are merged, and
+                a malformed one is skipped rather than failing the query.
+            include_all_day: Treat all-day events as busy
+            timezone: IANA timezone the business hours and preferred times are
+                expressed in, e.g. "Europe/Amsterdam". Defaults to the server's
+                local zone. An unknown name is an error, not a fallback.
 
         Returns:
-            List of available time slots with start/end times and duration
+            The available slots, plus the window that was actually searched
         """
         client = await get_client(ctx)
 
-        # Parse attendees
-        attendee_list = []
-        if attendees:
-            attendee_list = [
-                email.strip() for email in attendees.split(",") if email.strip()
-            ]
-
-        # Parse preferred times
-        preferred_time_list = []
-        if preferred_times:
-            preferred_time_list = [
-                time_range.strip()
-                for time_range in preferred_times.split(",")
-                if time_range.strip()
-            ]
+        attendee_list = [
+            email.strip() for email in attendees.split(",") if email.strip()
+        ]
 
         # Convert date strings to datetime objects
         start_datetime = None
@@ -731,40 +730,55 @@ def configure_calendar_tools(mcp: FastMCP):
         if date_range_start:
             try:
                 start_datetime = dt.datetime.strptime(date_range_start, "%Y-%m-%d")
-            except ValueError:
-                logger.warning("Invalid date_range_start format: %s", date_range_start)
+            except ValueError as e:
+                raise ToolError(
+                    f"Invalid date_range_start {date_range_start!r}; expected YYYY-MM-DD"
+                ) from e
 
         if date_range_end:
             try:
                 end_datetime = dt.datetime.strptime(date_range_end, "%Y-%m-%d").replace(
                     hour=23, minute=59, second=59
                 )
-            except ValueError:
-                logger.warning("Invalid date_range_end format: %s", date_range_end)
+            except ValueError as e:
+                raise ToolError(
+                    f"Invalid date_range_end {date_range_end!r}; expected YYYY-MM-DD"
+                ) from e
 
-        # Build constraints
         constraints = {
             "business_hours_only": business_hours_only,
             "exclude_weekends": exclude_weekends,
-            "preferred_times": preferred_time_list,
+            "preferred_times": preferred_times,
+            "include_all_day": include_all_day,
+            "timezone": timezone,
         }
 
-        return await client.calendar.find_availability(
-            duration_minutes=duration_minutes,
-            attendees=attendee_list,
-            start_datetime=start_datetime,
-            end_datetime=end_datetime,
-            constraints=constraints,
+        try:
+            result = await client.calendar.find_availability(
+                duration_minutes=duration_minutes,
+                attendees=attendee_list,
+                start_datetime=start_datetime,
+                end_datetime=end_datetime,
+                constraints=constraints,
+            )
+        except ValueError as e:
+            # Bad range, or an attendee the server would not report on. Either
+            # way the caller must see it: an empty slot list would read as
+            # "fully booked" (issue #1394).
+            raise ToolError(str(e)) from e
+
+        return FindAvailabilityResponse(
+            available_slots=[AvailabilitySlot(**slot) for slot in result["slots"]],
+            duration_requested=duration_minutes,
+            date_range_start=result["range_start"],
+            date_range_end=result["range_end"],
+            attendees_checked=result["attendees_checked"],
+            business_hours_only=business_hours_only,
         )
 
     @mcp.tool(
         title="Bulk Calendar Operations",
-        annotations=ToolAnnotations(
-            idempotentHint=False,
-            openWorldHint=True,
-            readOnlyHint=False,
-            destructiveHint=True,
-        ),
+        annotations=ToolAnnotations(idempotent_hint=False, open_world_hint=True),
     )
     @require_scopes("calendar.write")
     @instrument_tool
@@ -787,6 +801,7 @@ def configure_calendar_tools(mcp: FastMCP):
         new_reminder_minutes: Optional[int] = None,
         # Move operation parameters
         target_calendar: Optional[str] = None,
+        apply_to_series: bool = False,
     ):
         """Perform bulk operations (update/delete) on events matching filter criteria.
 
@@ -814,13 +829,19 @@ def configure_calendar_tools(mcp: FastMCP):
             # For move operations:
             target_calendar: Calendar to move events to (requires operation="move")
 
+            apply_to_series: A matched occurrence of a recurring event stands for
+                the whole stored series: update/delete act on every occurrence,
+                not only those inside the date filter. Such matches are skipped
+                (status "skipped") unless this is true. Move never takes a
+                recurring series.
+
         Returns:
             Summary of operation results including counts and details
         """
         client = await get_client(ctx)
 
         if operation not in ["update", "delete", "move"]:
-            raise ValueError("Operation must be 'update', 'delete', or 'move'")
+            raise ToolError("Operation must be 'update', 'delete', or 'move'")
 
         # Convert date strings to datetime objects
         start_datetime = None
@@ -877,11 +898,14 @@ def configure_calendar_tools(mcp: FastMCP):
                     filters=filter_criteria,
                 )
 
+            targets, skipped = client.calendar._bulk_targets(
+                events, apply_to_series, "delete"
+            )
             deleted_count = 0
             failed_count = 0
-            results = []
+            results = list(skipped)
 
-            for event in events:
+            for event in targets:
                 try:
                     outcome = await client.calendar.delete_event(
                         event.get("calendar_name", calendar_name), event["uid"]
@@ -921,9 +945,10 @@ def configure_calendar_tools(mcp: FastMCP):
 
             return {
                 "operation": "delete",
-                "total_found": len(events),
+                "total_found": len(targets) + len(skipped),
                 "deleted_count": deleted_count,
                 "failed_count": failed_count,
+                "skipped_count": len(skipped),
                 "results": results,
             }
 
@@ -944,15 +969,15 @@ def configure_calendar_tools(mcp: FastMCP):
                 update_data["reminder_minutes"] = new_reminder_minutes
 
             if not update_data:
-                raise ValueError("No update data provided for update operation")
+                raise ToolError("No update data provided for update operation")
 
             return await client.calendar.bulk_update_events(
-                filter_criteria, update_data
+                filter_criteria, update_data, apply_to_series=apply_to_series
             )
 
         elif operation == "move":
             if not target_calendar:
-                raise ValueError("target_calendar is required for move operation")
+                raise ToolError("target_calendar is required for move operation")
 
             # Find matching events
             if calendar_name:
@@ -972,11 +997,14 @@ def configure_calendar_tools(mcp: FastMCP):
                     filters=filter_criteria,
                 )
 
+            targets, skipped = client.calendar._bulk_targets(
+                events, apply_to_series, "move"
+            )
             moved_count = 0
             failed_count = 0
-            results = []
+            results = list(skipped)
 
-            for event in events:
+            for event in targets:
                 try:
                     # Create event in target calendar
                     event_data = {
@@ -1043,21 +1071,17 @@ def configure_calendar_tools(mcp: FastMCP):
 
             return {
                 "operation": "move",
-                "total_found": len(events),
+                "total_found": len(targets) + len(skipped),
                 "moved_count": moved_count,
                 "failed_count": failed_count,
+                "skipped_count": len(skipped),
                 "target_calendar": target_calendar,
                 "results": results,
             }
 
     @mcp.tool(
         title="Manage Calendar",
-        annotations=ToolAnnotations(
-            idempotentHint=False,
-            openWorldHint=True,
-            readOnlyHint=False,
-            destructiveHint=True,
-        ),
+        annotations=ToolAnnotations(idempotent_hint=False, open_world_hint=True),
     )
     @require_scopes("calendar.write")
     @instrument_tool
@@ -1091,7 +1115,7 @@ def configure_calendar_tools(mcp: FastMCP):
 
         elif action == "create":
             if not calendar_name:
-                raise ValueError("calendar_name is required for create action")
+                raise ToolError("calendar_name is required for create action")
 
             return await client.calendar.create_calendar(
                 calendar_name=calendar_name,
@@ -1102,13 +1126,13 @@ def configure_calendar_tools(mcp: FastMCP):
 
         elif action == "delete":
             if not calendar_name:
-                raise ValueError("calendar_name is required for delete action")
+                raise ToolError("calendar_name is required for delete action")
 
             return await client.calendar.delete_calendar(calendar_name)
 
         elif action == "update":
             if not calendar_name:
-                raise ValueError("calendar_name is required for update action")
+                raise ToolError("calendar_name is required for update action")
 
             # Note: Calendar property updates require additional CalDAV PROPPATCH implementation
             # For now, return an informative message
@@ -1124,18 +1148,13 @@ def configure_calendar_tools(mcp: FastMCP):
             }
 
         else:
-            raise ValueError("Action must be 'create', 'delete', 'update', or 'list'")
+            raise ToolError("Action must be 'create', 'delete', 'update', or 'list'")
 
     # ============= Todo/Task Tools =============
 
     @mcp.tool(
         title="List Todo Tasks",
-        annotations=ToolAnnotations(
-            readOnlyHint=True,
-            openWorldHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-        ),
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
     )
     @require_scopes("todo.read", "calendar.read")
     @instrument_tool
@@ -1184,12 +1203,7 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Create Todo Task",
-        annotations=ToolAnnotations(
-            idempotentHint=False,
-            openWorldHint=True,
-            readOnlyHint=False,
-            destructiveHint=False,
-        ),
+        annotations=ToolAnnotations(idempotent_hint=False, open_world_hint=True),
     )
     @require_scopes("todo.write", "calendar.read")
     @instrument_tool
@@ -1244,17 +1258,30 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Update Todo Task",
-        annotations=ToolAnnotations(
-            idempotentHint=False,
-            openWorldHint=True,
-            readOnlyHint=False,
-            destructiveHint=True,
-        ),
+        annotations=ToolAnnotations(idempotent_hint=False, open_world_hint=True),
     )
     @require_scopes("todo.write", "calendar.read")
     @instrument_tool
+    # The suppression on the signature below silences python:S107 -- 14
+    # parameters, one over Sonar's limit. On an MCP tool the parameter list IS
+    # the published input schema: the rule's usual remedy, bundling them into
+    # one object, would nest every optional field a level deeper for every
+    # caller and every generated client. The sibling nc_calendar_update_event
+    # carries ~22 for the same reason and only escapes the rule by being older
+    # than the new-code period.
+    #
+    # Two things had to be got right, both established by re-listing the PR's
+    # issues rather than by reasoning:
+    #
+    # 1. Bare, not parenthesised. A rule id in parentheses is not a scoped
+    #    filter -- Sonar rejects the whole comment as malformed (python:S7632)
+    #    and then suppresses nothing, which is what the first attempt did.
+    # 2. On the first PARAMETER line, not the `def` line. Sonar anchors S107 at
+    #    the start of the parameter list, so a marker on the signature line sits
+    #    one line above the issue and does nothing. Nothing else on that line
+    #    trips a rule, so suppressing it wholesale is safe.
     async def nc_calendar_update_todo(
-        calendar_name: str,
+        calendar_name: str,  # NOSONAR
         todo_uid: str,
         ctx: Context,
         summary: Optional[str] = None,
@@ -1267,7 +1294,8 @@ def configure_calendar_tools(mcp: FastMCP):
         completed: Optional[str] = None,
         categories: Optional[str] = None,
         reminders: list[Reminder] | None = None,
-    ):
+        etag: str = "",
+    ) -> UpdateTodoResponse:
         """Update an existing todo/task.
 
         Args:
@@ -1287,9 +1315,17 @@ def configure_calendar_tools(mcp: FastMCP):
             categories: New categories (comma-separated)
             reminders: Replacement alarm list. Omit to keep the stored alarms,
                 or pass ``[]`` to clear them.
+            etag: The ETag you read this todo with (from nc_calendar_list_todos
+                or a previous update). The write is refused if the todo changed
+                since, so your read-modify-write cycle cannot silently discard
+                someone else's edit. Omitting it still guards the instant
+                inside this call, but not the window since your read.
 
         Returns:
-            Dict with todo update result
+            UpdateTodoResponse carrying the identifiers and the new ETag.
+
+        Raises:
+            ToolError: If the todo changed since ``etag`` was read.
         """
         client = await get_client(ctx)
 
@@ -1316,17 +1352,27 @@ def configure_calendar_tools(mcp: FastMCP):
         if reminders is not None:
             todo_data["reminders"] = _reminders_to_dicts(reminders)
 
-        return await client.calendar.update_todo(calendar_name, todo_uid, todo_data)
+        try:
+            result = await client.calendar.update_todo(
+                calendar_name, todo_uid, todo_data, etag
+            )
+        except DavPreconditionFailed as e:
+            raise _stale_etag_error(todo_uid, e) from e
+
+        return UpdateTodoResponse(
+            uid=todo_uid,
+            calendar_name=calendar_name,
+            href=result.get("href", ""),
+            etag=result.get("etag", ""),
+        )
 
     @mcp.tool(
         title="Complete Todo Task",
         annotations=ToolAnnotations(
             # Not idempotent: a second call with completed=None restamps COMPLETED
             # with a fresh timestamp, so the same inputs produce a different card.
-            idempotentHint=False,
-            openWorldHint=True,
-            readOnlyHint=False,
-            destructiveHint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
     )
     @require_scopes("todo.write", "calendar.read")
@@ -1336,6 +1382,7 @@ def configure_calendar_tools(mcp: FastMCP):
         todo_uid: str,
         ctx: Context,
         completed: Optional[str] = None,
+        etag: str = "",
     ) -> CompleteTodoResponse:
         """Mark a todo/task complete.
 
@@ -1349,13 +1396,28 @@ def configure_calendar_tools(mcp: FastMCP):
             todo_uid: UID of the todo to complete
             ctx: MCP context
             completed: Completion timestamp (ISO format). Defaults to now (UTC).
+            etag: The ETag you read this todo with. Optional, and usually
+                unnecessary — completing a task is normally the intended
+                outcome whatever else changed. It is offered anyway so that a
+                caller who *does* want a guarded completion is not pushed back
+                onto nc_calendar_update_todo and the three-property footgun
+                this tool exists to spare them.
 
         Returns:
             CompleteTodoResponse carrying the three values actually written.
+
+        Raises:
+            ToolError: If ``etag`` was given and the todo changed since.
         """
         client = await get_client(ctx)
         payload = _completion_payload(completed)
-        result = await client.calendar.update_todo(calendar_name, todo_uid, payload)
+        try:
+            result = await client.calendar.update_todo(
+                calendar_name, todo_uid, payload, etag
+            )
+        except DavPreconditionFailed as e:
+            raise _stale_etag_error(todo_uid, e) from e
+
         return CompleteTodoResponse(
             uid=todo_uid,
             calendar_name=calendar_name,
@@ -1363,15 +1425,13 @@ def configure_calendar_tools(mcp: FastMCP):
             percent_complete=payload["percent_complete"],
             completed=payload["completed"],
             href=result.get("href", ""),
+            etag=result.get("etag", ""),
         )
 
     @mcp.tool(
         title="Delete Todo Task",
         annotations=ToolAnnotations(
-            destructiveHint=True,
-            idempotentHint=True,
-            openWorldHint=True,
-            readOnlyHint=False,
+            destructive_hint=True, idempotent_hint=True, open_world_hint=True
         ),
     )
     @require_scopes("todo.write", "calendar.read")
@@ -1408,12 +1468,7 @@ def configure_calendar_tools(mcp: FastMCP):
 
     @mcp.tool(
         title="Search Todo Tasks",
-        annotations=ToolAnnotations(
-            readOnlyHint=True,
-            openWorldHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-        ),
+        annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True),
     )
     @require_scopes("todo.read", "calendar.read")
     @instrument_tool
@@ -1449,9 +1504,14 @@ def configure_calendar_tools(mcp: FastMCP):
         if summary_contains is not None:
             filters["summary_contains"] = summary_contains
 
+        failures: list[dict[str, str]] = []
         todos_data = await client.calendar.search_todos_across_calendars(
-            filters if filters else None
+            filters if filters else None, failures=failures
         )
 
         todos = [Todo(**todo_data) for todo_data in todos_data]
-        return ListTodosResponse(todos=todos, total_count=len(todos))
+        return ListTodosResponse(
+            todos=todos,
+            total_count=len(todos),
+            errors=[CalendarReadError(**f) for f in failures],
+        )

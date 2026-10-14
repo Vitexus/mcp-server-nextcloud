@@ -5,7 +5,7 @@ already built and fills in each linkable item's ``url`` field in place; nothing
 else about the tool changes, and it still returns the same ``BaseResponse`` model.
 
 The links live in the response body rather than in the result's ``_meta`` because
-``_meta`` is dropped by every MCP client today, whereas FastMCP serialises the
+``_meta`` is dropped by every MCP client today, whereas MCPServer serialises the
 model into both ``content`` and ``structuredContent``. See
 ``docs/ADR-035-tool-response-deep-links.md``.
 
@@ -28,6 +28,7 @@ from nextcloud_mcp_server.astrolabe_links import astrolabe_browser_base as brows
 from nextcloud_mcp_server.models.deck import (
     CardOperationResponse,
     CreateCardResponse,
+    DeckAttachment,
     DeckBoard,
     DeckCard,
     DeckCardSummary,
@@ -51,18 +52,33 @@ _NOTE_PATH = "/index.php/apps/notes/note/{note_id}"
 _FILE_PATH = "/index.php/f/{file_id}"
 _BOARD_PATH = "/index.php/apps/deck/board/{board_id}"
 _CARD_PATH = "/index.php/apps/deck/board/{board_id}/card/{card_id}"
+_DECK_FILE_PATH = "/index.php/apps/deck/cards/{card_id}/attachment/{attachment_id}"
 
 
 def _note_url(base: str, item: Any, ctx: dict[str, Any]) -> str | None:
     return base + _NOTE_PATH.format(note_id=item.id)
 
 
-def _file_url(base: str, item: Any, ctx: dict[str, Any]) -> str | None:
-    # file_id is optional — PROPFIND does not always return one — and Nextcloud's
-    # /f/ route needs it. Omit the link rather than emit one that 404s.
-    if item.file_id is None:
+def file_url(base: str | None, file_id: int | str | None) -> str | None:
+    """Link that opens a file in Nextcloud's Files UI, or None.
+
+    Public because two callers reach it outside the response walk: the semantic
+    search tool, whose file results carry the fileid as their ``doc_id``, and
+    ``nc_webdav_read_file``, which resolves one per read. Both would otherwise
+    re-spell ``_FILE_PATH``.
+
+    Returns None when there is no browser-reachable base URL, and when the id is
+    missing — PROPFIND does not always return one, and Nextcloud's /f/ route
+    needs it, so an id-less link would 404. Absent beats broken: a caller cannot
+    tell a dead link from a live one, whereas None is unambiguous.
+    """
+    if not base or file_id is None:
         return None
-    return base + _FILE_PATH.format(file_id=item.file_id)
+    return base + _FILE_PATH.format(file_id=file_id)
+
+
+def _file_url(base: str, item: Any, ctx: dict[str, Any]) -> str | None:
+    return file_url(base, item.file_id)
 
 
 def _board_url(base: str, item: Any, ctx: dict[str, Any]) -> str | None:
@@ -79,6 +95,15 @@ def _card_url(base: str, item: Any, ctx: dict[str, Any]) -> str | None:
     if board_id is None:
         return None
     return base + _CARD_PATH.format(board_id=board_id, card_id=item.id)
+
+
+def _attachment_url(base: str, item: Any, ctx: dict[str, Any]) -> str | None:
+    # type="file" attachments are Files shares, so the file itself opens — this
+    # is what Deck's own AttachmentList.vue links to. type="deck_file" ones live
+    # in Deck's private storage and only have its download route.
+    return file_url(base, item.extendedData.fileid) or base + _DECK_FILE_PATH.format(
+        card_id=item.cardId, attachment_id=item.id
+    )
 
 
 def _card_operation_url(base: str, item: Any, ctx: dict[str, Any]) -> str | None:
@@ -104,6 +129,7 @@ _URL_BUILDERS: dict[
     DeckBoard: _board_url,
     DeckStack: _stack_url,
     DeckCard: _card_url,
+    DeckAttachment: _attachment_url,
     DeckCardSummary: _card_url,
     CreateCardResponse: _card_url,
     CardOperationResponse: _card_operation_url,

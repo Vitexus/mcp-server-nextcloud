@@ -118,8 +118,34 @@ class ReadFileResponse(BaseResponse):
     parsing_metadata: Optional[dict] = Field(
         None, description="Raw document-processor metadata when a parse ran"
     )
+    page_count: Optional[int] = Field(
+        None,
+        description=(
+            "Total pages in the document (paged documents such as PDF, when a "
+            "parse ran). Compare with page_end to see whether more remains."
+        ),
+    )
+    page_start: Optional[int] = Field(
+        None,
+        description="First page (1-based) the content covers, for a page-range read",
+    )
+    page_end: Optional[int] = Field(
+        None,
+        description="Last page (1-based, inclusive) the content covers, for a page-range read",
+    )
     etag: Optional[str] = Field(None, description="ETag for versioning")
     last_modified: Optional[str] = Field(None, description="Last modification time")
+    url: str | None = Field(
+        default=None,
+        description=(
+            "Link that opens this file in Nextcloud. Offer it alongside the "
+            "content so the user can open the original -- particularly when "
+            "`parse_notes` says the extraction was degraded and what you have "
+            "is not the whole document. None when the server has no "
+            "browser-reachable Nextcloud base URL configured, or when the file "
+            "has no resolvable fileid."
+        ),
+    )
 
 
 class WriteFileResponse(StatusResponse):
@@ -244,3 +270,103 @@ class SearchFilesResponse(BaseResponse):
     filters_applied: Optional[dict] = Field(
         None, description="Filters that were applied to the search"
     )
+
+
+class TrashEntry(BaseModel):
+    """One item in the trash bin."""
+
+    id: str = Field(description="Trashbin entry id, needed to restore it")
+    name: Optional[str] = Field(
+        None, description="File name the entry had before deletion"
+    )
+    original_location: Optional[str] = Field(
+        None, description="Path the entry was deleted from"
+    )
+    deleted_at: Optional[int] = Field(
+        None, description="Deletion time as a Unix timestamp"
+    )
+    size: Optional[int] = Field(None, description="Size in bytes")
+    href: Optional[str] = Field(None, description="Full DAV path of the entry")
+
+
+class ListTrashResponse(BaseResponse):
+    """Deleted files currently held in the trash bin."""
+
+    items: List[TrashEntry] = Field(default_factory=list, description="Trashed items")
+    total_count: int = Field(description="Number of trashed items")
+
+
+class RestoreFromTrashResponse(BaseResponse):
+    """Outcome of restoring a trashed entry."""
+
+    entry_id: str = Field(description="Trashbin entry id that was restored")
+
+
+class FileVersion(BaseModel):
+    """One stored version of a file."""
+
+    version_id: str = Field(description="Version id, needed to restore it")
+    size: Optional[int] = Field(None, description="Size in bytes")
+    modified: Optional[str] = Field(None, description="Last-modified of this version")
+    label: Optional[str] = Field(None, description="Version label, when set")
+
+
+class ListVersionsResponse(BaseResponse):
+    """Stored previous versions of a file."""
+
+    path: str = Field(description="Path the versions belong to")
+    file_id: str = Field(description="Nextcloud file id")
+    versions: List[FileVersion] = Field(
+        default_factory=list, description="Stored versions, newest first"
+    )
+    total_count: int = Field(description="Number of stored versions")
+
+
+class RestoreVersionResponse(BaseResponse):
+    """Outcome of rolling a file back to an earlier version."""
+
+    path: str = Field(description="Path that was rolled back")
+    restored_version: str = Field(description="Version id that is now current")
+
+
+class SystemTag(BaseModel):
+    """A system tag defined on the instance."""
+
+    id: int = Field(description="Tag id")
+    name: str = Field(description="Tag display name")
+    assignable: bool = Field(
+        default=True, description="Whether users may assign this tag"
+    )
+
+
+class ListTagsResponse(BaseResponse):
+    """Every system tag on the instance."""
+
+    tags: List[SystemTag] = Field(default_factory=list, description="Tags, by name")
+    total_count: int = Field(description="Number of tags")
+
+
+class FileTagsResponse(BaseResponse):
+    """Tags assigned to one file."""
+
+    path: str = Field(description="Path the tags belong to")
+    file_id: str = Field(description="Nextcloud file id")
+    tags: List[SystemTag] = Field(default_factory=list, description="Assigned tags")
+
+
+class FilesByTagResponse(BaseResponse):
+    """Files carrying a given tag."""
+
+    tag: str = Field(description="Tag name that was searched for")
+    tag_id: Optional[int] = Field(None, description="Tag id, when the tag exists")
+    files: List[FileInfo] = Field(default_factory=list, description="Matching files")
+    total_count: int = Field(description="Number of matching files")
+
+
+class TagFileResponse(BaseResponse):
+    """Outcome of attaching or detaching a tag."""
+
+    path: str = Field(description="Path that was tagged or untagged")
+    tag: str = Field(description="Tag name")
+    tag_id: int = Field(description="Tag id")
+    assigned: bool = Field(description="True after tagging, False after untagging")

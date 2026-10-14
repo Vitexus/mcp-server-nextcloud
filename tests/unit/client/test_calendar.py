@@ -166,6 +166,210 @@ def test_webcal_caching_header_enabled_on_client(mocker):
     assert headers["X-NC-CalDAV-Webcal-Caching"] == "On"
 
 
+# --- a UID containing a space must not reach caldav unencoded ---
+
+
+def test_calendar_url_is_encoded_for_a_uid_with_a_space():
+    """``DAVObject.__init__`` rejects any URL containing a space."""
+    # Unmocked: the guard under test is caldav's own.
+    from nextcloud_mcp_server.client.calendar import CalendarClient
+
+    client = CalendarClient("https://cloud.example.org", "Ada Lovelace")
+
+    assert (
+        client._get_calendar_url("personal")
+        == "https://cloud.example.org/remote.php/dav/calendars/Ada%20Lovelace/personal/"
+    )
+    assert client._get_calendar("personal") is not None
+
+
+def test_home_url_is_normalised_before_storage(mocker):
+    """The client stores one form internally, so it can encode exactly once.
+
+    An internal representation choice, not a constraint on the server: whatever
+    ``calendar-home-set`` returns is decoded on the way in (as
+    ``BaseNextcloudClient._ensure_principal_id`` does) and re-encoded at the
+    point of use. The round trip is lossless.
+    """
+    mocker.patch("nextcloud_mcp_server.client.calendar.AsyncDAVClient")
+
+    from nextcloud_mcp_server.client.calendar import CalendarClient
+
+    client = CalendarClient("https://cloud.example.org", "alice")
+
+    home_url = client._calendar_home_url_from_home_set(
+        "/remote.php/dav/calendars/Ada%20Lovelace/"
+    )
+
+    assert (
+        home_url == "https://cloud.example.org/remote.php/dav/calendars/Ada Lovelace/"
+    )
+
+    client._calendar_home_url = home_url
+    assert (
+        client._get_calendar_url("personal")
+        == "https://cloud.example.org/remote.php/dav/calendars/Ada%20Lovelace/personal/"
+    )
+
+
+async def test_event_objects_from_a_report_re_encode_their_href(mocker):
+    """caldav decodes the hrefs it parses, so events built from one need re-encoding."""
+    import datetime as dt
+
+    from caldav.response import DAVResponse
+
+    from nextcloud_mcp_server.client.calendar import CalendarClient
+
+    ics = (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:evt-1\r\n"
+        "DTSTART:20260901T090000Z\r\nSUMMARY:Standup\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+    body = f"""<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+ <d:response>
+  <d:href>/remote.php/dav/calendars/Ada%20Lovelace/personal/evt-1.ics</d:href>
+  <d:propstat><d:prop>
+    <d:getetag>"tag-1"</d:getetag>
+    <c:calendar-data>{ics}</c:calendar-data>
+  </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+ </d:response>
+</d:multistatus>""".encode()
+
+    client = CalendarClient("https://cloud.example.org", "Ada Lovelace")
+    calendar = client._get_calendar("personal")
+    mocker.patch.object(
+        calendar.client,
+        "report",
+        mocker.AsyncMock(return_value=DAVResponse.from_bytes(body)),
+    )
+
+    events = await client._search_events_by_date(
+        calendar,
+        dt.datetime(2026, 9, 1, tzinfo=dt.UTC),
+        dt.datetime(2026, 9, 30, tzinfo=dt.UTC),
+    )
+
+    assert len(events) == 1
+    assert (
+        str(events[0].url)
+        == "https://cloud.example.org/remote.php/dav/calendars/Ada%20Lovelace/personal/evt-1.ics"
+    )
+
+
+def test_a_calendar_name_containing_a_hash_is_not_truncated():
+    """``#``/``?`` are literal characters in a DAV path, not URL delimiters.
+
+    Splitting the URL before encoding reads them as a fragment/query and drops
+    the rest, which is the spurious-404 failure ``encode_dav_path`` was added
+    to fix (PR #891).
+    """
+    from nextcloud_mcp_server.client.calendar import CalendarClient
+
+    client = CalendarClient("https://cloud.example.org", "alice")
+
+    assert (
+        client._get_calendar_url("My #1 Calendar")
+        == "https://cloud.example.org/remote.php/dav/calendars/alice/My%20%231%20Calendar/"
+    )
+    assert (
+        client._get_calendar_url("Q1?plan")
+        == "https://cloud.example.org/remote.php/dav/calendars/alice/Q1%3Fplan/"
+    )
+
+
+@pytest.mark.parametrize(
+    "decoded, encoded",
+    [
+        ("personal_shared_by_Ada Lovelace", "personal_shared_by_Ada%20Lovelace"),
+        ("Müller", "M%C3%BCller"),
+    ],
+)
+def test_a_percent_encoded_calendar_name_is_not_encoded_twice(decoded, encoded):
+    """Names are passed as they appear in hrefs; ``%20`` must not become ``%2520``,
+    which silently REPORTs an empty calendar instead of failing."""
+    from nextcloud_mcp_server.client.calendar import CalendarClient
+
+    client = CalendarClient("https://cloud.example.org", "alice")
+
+    url = client._get_calendar_url(decoded)
+    assert client._get_calendar_url(encoded) == url
+    assert url.endswith(f"/alice/{encoded}/")
+    assert "%25" not in url
+
+
+async def test_event_objects_from_a_report_keep_a_hash_in_their_href(mocker):
+    """An event whose UID contains '#' must not have its URL truncated.
+
+    Nextcloud names the object after the client-supplied UID, and caldav
+    decodes the href it parses -- so ``evt%231.ics`` reaches us as ``evt#1.ics``
+    and has to be re-encoded, not split on.
+    """
+    import datetime as dt
+
+    from caldav.response import DAVResponse
+
+    from nextcloud_mcp_server.client.calendar import CalendarClient
+
+    ics = (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:evt#1\r\n"
+        "DTSTART:20260901T090000Z\r\nSUMMARY:Standup\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+    body = f"""<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+ <d:response>
+  <d:href>/remote.php/dav/calendars/alice/personal/evt%231.ics</d:href>
+  <d:propstat><d:prop>
+    <d:getetag>"tag-1"</d:getetag>
+    <c:calendar-data>{ics}</c:calendar-data>
+  </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+ </d:response>
+</d:multistatus>""".encode()
+
+    client = CalendarClient("https://cloud.example.org", "alice")
+    calendar = client._get_calendar("personal")
+    mocker.patch.object(
+        calendar.client,
+        "report",
+        mocker.AsyncMock(return_value=DAVResponse.from_bytes(body)),
+    )
+
+    events = await client._search_events_by_date(
+        calendar,
+        dt.datetime(2026, 9, 1, tzinfo=dt.UTC),
+        dt.datetime(2026, 9, 30, tzinfo=dt.UTC),
+    )
+
+    assert len(events) == 1
+    assert (
+        str(events[0].url)
+        == "https://cloud.example.org/remote.php/dav/calendars/alice/personal/evt%231.ics"
+    )
+
+
+async def test_list_calendars_puts_an_encoded_home_url_on_the_wire(mocker):
+    """``_calendar_home_url`` is stored decoded, so the PROPFIND must encode it."""
+    from nextcloud_mcp_server.client.calendar import CalendarClient
+
+    client = CalendarClient("https://cloud.example.org", "Ada Lovelace")
+    propfind = mocker.patch.object(
+        client._dav_client,
+        "propfind",
+        mocker.AsyncMock(
+            return_value=mocker.Mock(
+                raw='<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>'
+            )
+        ),
+    )
+    mocker.patch.object(client, "_ensure_calendar_home", mocker.AsyncMock())
+
+    await client.list_calendars()
+
+    assert (
+        propfind.call_args.args[0]
+        == "https://cloud.example.org/remote.php/dav/calendars/Ada%20Lovelace/"
+    )
+
+
 # --- calendar-home-set absolute-path normalization (issue #1007) ---
 
 
@@ -1290,3 +1494,411 @@ def test_updating_a_timed_todo_with_a_bare_date_keeps_it_timed():
     )
 
     assert client._parse_ical_todo(merged)["due"] == "2026-08-09T00:00:00+00:00"
+
+
+class TestDurationWithoutDtend:
+    """RFC 5545 3.6.1 lets a VEVENT carry DURATION instead of DTEND.
+
+    Parsed with no end at all, such an event reads as zero-length -- so it
+    consumes no time and blocks nothing in availability, and every tool that
+    reports an end time reports none.
+    """
+
+    ICS = (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\n"
+        "BEGIN:VEVENT\r\nUID:dur-1\r\nSUMMARY:Workshop\r\n"
+        "{dtstart}"
+        "{extra}"
+        "END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+
+    @staticmethod
+    def _parse(ics: str) -> dict:
+        return _pure_client()._extract_vevent_data(_vevent(ics))
+
+    def test_duration_becomes_an_end_datetime(self):
+        data = self._parse(
+            self.ICS.format(
+                dtstart="DTSTART:20260210T100000Z\r\n", extra="DURATION:PT90M\r\n"
+            )
+        )
+        assert data["start_datetime"] == "2026-02-10T10:00:00+00:00"
+        assert data["end_datetime"] == "2026-02-10T11:30:00+00:00"
+
+    def test_dtend_still_wins_over_duration(self):
+        data = self._parse(
+            self.ICS.format(
+                dtstart="DTSTART:20260210T100000Z\r\n",
+                extra="DTEND:20260210T103000Z\r\nDURATION:PT90M\r\n",
+            )
+        )
+        assert data["end_datetime"] == "2026-02-10T10:30:00+00:00"
+
+    def test_duration_inherits_the_start_timezone(self):
+        data = self._parse(
+            self.ICS.format(
+                dtstart="DTSTART;TZID=Europe/Amsterdam:20260210T100000\r\n",
+                extra="DURATION:PT1H\r\n",
+            )
+        )
+        assert data["end_datetime"].startswith("2026-02-10T11:00:00")
+        assert data["end_tz"] == "Europe/Amsterdam"
+
+    def test_all_day_duration_stays_a_date(self):
+        data = self._parse(
+            self.ICS.format(
+                dtstart="DTSTART;VALUE=DATE:20260210\r\n", extra="DURATION:P2D\r\n"
+            )
+        )
+        assert data["all_day"] is True
+        assert data["end_datetime"] == "2026-02-12"
+
+    def test_neither_dtend_nor_duration_leaves_no_end(self):
+        data = self._parse(
+            self.ICS.format(dtstart="DTSTART:20260210T100000Z\r\n", extra="")
+        )
+        assert "end_datetime" not in data
+
+
+# --- ORGANIZER / ATTENDEE scheduling properties -----------------------------
+#
+# Nextcloud only sends iTIP messages -- including the CANCEL on delete -- for an
+# event whose ORGANIZER is the calendar user. The Calendar web app adds it as
+# soon as an attendee is added; a raw CalDAV PUT has to do the same.
+
+
+def _organizer():
+    from icalendar import vCalAddress, vText
+
+    organizer = vCalAddress("mailto:owner@example.com")
+    organizer.params["CN"] = vText("Owner Name")
+    return organizer
+
+
+def _attendees_by_address(ical):
+    from nextcloud_mcp_server.client.calendar import _as_list
+
+    return {
+        str(a).lower().removeprefix("mailto:"): a
+        for a in _as_list(_vevent(ical).get("attendee"))
+    }
+
+
+def test_create_with_attendees_sets_organizer_and_scheduling_params():
+    ical = _pure_client()._create_ical_event(
+        {**TIMED_EVENT, "attendees": "guest@example.com"},
+        "uid-organizer",
+        organizer=_organizer(),
+    )
+
+    vevent = _vevent(ical)
+    assert str(vevent["organizer"]) == "mailto:owner@example.com"
+    assert vevent["organizer"].params["CN"] == "Owner Name"
+
+    attendees = _attendees_by_address(ical)
+    assert set(attendees) == {"owner@example.com", "guest@example.com"}
+
+    owner = attendees["owner@example.com"].params
+    assert owner["ROLE"] == "CHAIR"
+    assert owner["PARTSTAT"] == "ACCEPTED"
+
+    guest = attendees["guest@example.com"].params
+    assert guest["ROLE"] == "REQ-PARTICIPANT"
+    assert guest["PARTSTAT"] == "NEEDS-ACTION"
+    assert guest["RSVP"] == "TRUE"
+
+
+def test_create_without_attendees_sets_no_organizer():
+    ical = _pure_client()._create_ical_event(
+        dict(TIMED_EVENT), "uid-no-attendees", organizer=_organizer()
+    )
+
+    vevent = _vevent(ical)
+    assert "ORGANIZER" not in vevent
+    assert "ATTENDEE" not in vevent
+
+
+def test_create_with_unknown_organizer_still_adds_attendees():
+    """If the principal address cannot be resolved, attendees are not dropped."""
+    ical = _pure_client()._create_ical_event(
+        {**TIMED_EVENT, "attendees": "guest@example.com"},
+        "uid-no-organizer",
+    )
+
+    assert "ORGANIZER" not in _vevent(ical)
+    assert set(_attendees_by_address(ical)) == {"guest@example.com"}
+
+
+def test_update_adds_missing_organizer_and_keeps_existing_replies():
+    client = _pure_client()
+    created = client._create_ical_event(
+        {**TIMED_EVENT, "attendees": "guest@example.com"}, "uid-merge"
+    )
+    # The guest has since accepted -- an update must not reset that.
+    accepted = created.replace("PARTSTAT=NEEDS-ACTION", "PARTSTAT=ACCEPTED").replace(
+        ";RSVP=TRUE", ""
+    )
+
+    merged = client._merge_ical_properties(
+        accepted,
+        {"attendees": "guest@example.com,second@example.com"},
+        organizer=_organizer(),
+    )
+
+    vevent = _vevent(merged)
+    assert str(vevent["organizer"]) == "mailto:owner@example.com"
+
+    attendees = _attendees_by_address(merged)
+    assert set(attendees) == {
+        "owner@example.com",
+        "guest@example.com",
+        "second@example.com",
+    }
+    assert attendees["guest@example.com"].params["PARTSTAT"] == "ACCEPTED"
+    assert attendees["second@example.com"].params["PARTSTAT"] == "NEEDS-ACTION"
+
+
+def test_update_keeps_foreign_organizer():
+    """An event organised by someone else keeps its ORGANIZER."""
+    client = _pure_client()
+    created = client._create_ical_event(
+        {**TIMED_EVENT, "attendees": "guest@example.com"},
+        "uid-foreign",
+        organizer=_organizer(),
+    )
+    foreign = created.replace("owner@example.com", "boss@example.com")
+
+    merged = client._merge_ical_properties(
+        foreign, {"attendees": "guest@example.com"}, organizer=_organizer()
+    )
+
+    assert str(_vevent(merged)["organizer"]) == "mailto:boss@example.com"
+    assert "owner@example.com" not in _attendees_by_address(merged)
+
+
+def test_parse_single_attendee_is_not_split_into_characters():
+    """A lone ATTENDEE is a bare vCalAddress; iterating it walked its characters."""
+    client = _pure_client()
+    ical = client._create_ical_event(
+        {**TIMED_EVENT, "attendees": "guest@example.com"}, "uid-single"
+    )
+
+    event = client._parse_ical_event(ical)
+
+    assert event is not None
+    assert event["attendees"] == "guest@example.com"
+
+
+def test_parse_returns_organizer():
+    client = _pure_client()
+    ical = client._create_ical_event(
+        {**TIMED_EVENT, "attendees": "guest@example.com"},
+        "uid-parse-organizer",
+        organizer=_organizer(),
+    )
+
+    event = client._parse_ical_event(ical)
+
+    assert event is not None
+    assert event["organizer"] == "owner@example.com"
+    assert event["attendees"] == "owner@example.com,guest@example.com"
+
+
+async def test_organizer_address_comes_from_principal(mocker):
+    principal = mocker.Mock()
+    principal.calendar_user_address_set = mocker.AsyncMock(
+        return_value=[
+            "/remote.php/dav/principals/users/owner/",
+            "mailto:owner@example.com",
+        ]
+    )
+    principal.get_display_name = mocker.AsyncMock(return_value="Owner Name")
+    client = _pure_client()
+    client._dav_client = mocker.Mock(
+        get_principal=mocker.AsyncMock(return_value=principal)
+    )
+
+    organizer = await client._organizer_address()
+    again = await client._organizer_address()
+
+    assert organizer is not None
+    assert str(organizer) == "mailto:owner@example.com"
+    assert organizer.params["CN"] == "Owner Name"
+    assert again is organizer
+    principal.calendar_user_address_set.assert_awaited_once()
+
+
+async def test_organizer_address_without_mailto_returns_none(mocker):
+    principal = mocker.Mock()
+    principal.calendar_user_address_set = mocker.AsyncMock(
+        return_value=["/remote.php/dav/principals/users/owner/"]
+    )
+    client = _pure_client()
+    client._dav_client = mocker.Mock(
+        get_principal=mocker.AsyncMock(return_value=principal)
+    )
+
+    assert await client._organizer_address() is None
+
+
+async def test_create_event_threads_organizer_into_the_put(mocker):
+    """create_event resolves the organizer and writes it into the stored iCal."""
+    client = _pure_client()
+    calendar = mocker.Mock()
+    calendar.save_event = mocker.AsyncMock(
+        return_value=mocker.Mock(url="https://x/e.ics")
+    )
+    mocker.patch.object(client, "_ensure_calendar_home", mocker.AsyncMock())
+    mocker.patch.object(client, "_get_calendar", return_value=calendar)
+    mocker.patch.object(client, "_object_etag", mocker.AsyncMock(return_value='"e"'))
+    resolve = mocker.patch.object(
+        client, "_organizer_address", mocker.AsyncMock(return_value=_organizer())
+    )
+
+    await client.create_event(
+        "personal", {**TIMED_EVENT, "attendees": "guest@example.com"}
+    )
+
+    resolve.assert_awaited_once()
+    stored = calendar.save_event.await_args.kwargs["ical"]
+    assert str(_vevent(stored)["organizer"]) == "mailto:owner@example.com"
+
+
+async def test_create_event_without_attendees_skips_organizer_lookup(mocker):
+    """No attendees means no scheduling, so no principal round-trip."""
+    client = _pure_client()
+    calendar = mocker.Mock()
+    calendar.save_event = mocker.AsyncMock(
+        return_value=mocker.Mock(url="https://x/e.ics")
+    )
+    mocker.patch.object(client, "_ensure_calendar_home", mocker.AsyncMock())
+    mocker.patch.object(client, "_get_calendar", return_value=calendar)
+    mocker.patch.object(client, "_object_etag", mocker.AsyncMock(return_value='"e"'))
+    resolve = mocker.patch.object(client, "_organizer_address", mocker.AsyncMock())
+
+    await client.create_event("personal", dict(TIMED_EVENT))
+
+    resolve.assert_not_awaited()
+
+
+def test_update_of_legacy_event_adds_missing_organizer():
+    """An event stored with attendees but no ORGANIZER gets one on any update."""
+    client = _pure_client()
+    legacy = client._create_ical_event(
+        {**TIMED_EVENT, "attendees": "guest@example.com"}, "uid-legacy"
+    )
+    accepted = legacy.replace("PARTSTAT=NEEDS-ACTION", "PARTSTAT=ACCEPTED")
+
+    merged = client._merge_ical_properties(
+        accepted, {"title": "Renamed"}, organizer=_organizer()
+    )
+
+    assert str(_vevent(merged)["organizer"]) == "mailto:owner@example.com"
+    attendees = _attendees_by_address(merged)
+    assert set(attendees) == {"owner@example.com", "guest@example.com"}
+    assert attendees["guest@example.com"].params["PARTSTAT"] == "ACCEPTED"
+
+
+async def test_update_event_resolves_organizer_for_legacy_attendees(mocker):
+    client = _pure_client()
+    stored = client._create_ical_event(
+        {**TIMED_EVENT, "attendees": "guest@example.com"}, "uid-legacy-put"
+    )
+    event = mocker.Mock(data=stored, url="https://x/e.ics")
+    event.load = mocker.Mock(return_value=None)
+    mocker.patch.object(client, "_ensure_calendar_home", mocker.AsyncMock())
+    mocker.patch.object(client, "_get_calendar", return_value=mocker.Mock())
+    mocker.patch.object(
+        client, "_async_object_by_uid", mocker.AsyncMock(return_value=event)
+    )
+    put = mocker.patch.object(
+        client, "_conditional_put", mocker.AsyncMock(return_value='"n"')
+    )
+    resolve = mocker.patch.object(
+        client, "_organizer_address", mocker.AsyncMock(return_value=_organizer())
+    )
+
+    await client.update_event("personal", "uid-legacy-put", {"title": "x"}, etag='"e"')
+
+    resolve.assert_awaited_once()
+    written = put.await_args.args[1]
+    assert str(_vevent(written)["organizer"]) == "mailto:owner@example.com"
+
+
+# --- bulk operations on recurring series (#1499) ------------------------------
+
+
+def test_expanded_occurrence_carries_recurrence_id():
+    import datetime as dt
+
+    from icalendar import Calendar
+
+    client = _pure_client()
+    ical = client._create_ical_event(
+        {
+            **TIMED_EVENT,
+            "start_datetime": "2026-09-21T10:00:00",
+            "end_datetime": "2026-09-21T10:30:00",
+            "recurrence_rule": "FREQ=WEEKLY;COUNT=4",
+        },
+        "uid-series",
+    )
+
+    occurrences = client._expand_event_occurrences(
+        Calendar.from_ical(ical),
+        dt.datetime(2026, 9, 28),
+        dt.datetime(2026, 9, 29),
+        do_expand=True,
+    )
+
+    assert len(occurrences) == 1
+    assert occurrences[0]["recurrence_id"].startswith("2026-09-28T10:00:00")
+    assert not occurrences[0].get("recurring")
+
+
+def _match(uid, recurring=False, calendar="personal"):
+    event = {"uid": uid, "title": uid, "calendar_name": calendar}
+    if recurring:
+        # How an expanded occurrence of a series comes back from a listing.
+        event["recurrence_id"] = "2026-09-28T10:00:00"
+    return event
+
+
+def test_bulk_targets_dedupes_and_skips_series_without_opt_in():
+    from nextcloud_mcp_server.client.calendar import CalendarClient
+
+    events = [_match("single"), _match("series", True), _match("series", True)]
+
+    targets, skipped = CalendarClient._bulk_targets(events, False, "delete")
+
+    assert [e["uid"] for e in targets] == ["single"]
+    assert [(s["uid"], s["status"]) for s in skipped] == [("series", "skipped")]
+
+
+def test_bulk_targets_acts_on_series_once_with_opt_in():
+    from nextcloud_mcp_server.client.calendar import CalendarClient
+
+    events = [
+        _match("series", True),
+        _match("series", True),
+        _match("series", True, "work"),
+    ]
+
+    targets, skipped = CalendarClient._bulk_targets(events, True, "update")
+
+    assert [(e["uid"], e["calendar_name"]) for e in targets] == [
+        ("series", "personal"),
+        ("series", "work"),
+    ]
+    assert skipped == []
+
+
+def test_bulk_targets_never_moves_a_series():
+    from nextcloud_mcp_server.client.calendar import CalendarClient
+
+    targets, skipped = CalendarClient._bulk_targets(
+        [_match("series", True)], True, "move"
+    )
+
+    assert targets == []
+    assert skipped[0]["status"] == "skipped"

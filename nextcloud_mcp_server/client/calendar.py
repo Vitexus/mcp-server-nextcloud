@@ -15,16 +15,63 @@ import recurring_ical_events
 from caldav.aio import AsyncCalendar, AsyncDAVClient, AsyncEvent
 from caldav.elements import cdav, dav
 from caldav.lib import error as caldav_error
-from icalendar import Alarm, Calendar, Timezone, vDDDTypes, vRecur
+from icalendar import Alarm, Calendar, Timezone, vCalAddress, vDDDTypes, vRecur, vText
 from icalendar import Event as ICalEvent
 from icalendar import Todo as ICalTodo
 from lxml import etree  # type: ignore[import-untyped]  # ty: ignore[unresolved-import]
 
 from ..config import get_nextcloud_ssl_verify
-from ..readonly import require_writable
-from .dav_errors import dav_error_from_response
+from .availability import (
+    Span,
+    busy_spans_from_events,
+    busy_spans_from_vfreebusy,
+    daily_windows,
+    free_slots,
+    parse_time_ranges,
+    slot_to_dict,
+    to_aware,
+)
+from .dav_errors import DavPreconditionFailed, dav_error_from_response
+from .dav_urls import encode_dav_url
 
 logger = logging.getLogger(__name__)
+
+# How many calendars to query at once when searching across all of them.
+# Unbounded fan-out would open one connection per calendar; accounts with
+# dozens of calendars would hammer the Nextcloud instance for no gain, since
+# the win is already had after a handful run in parallel.
+CALENDAR_FANOUT = 8
+
+# Per-calendar event cap when computing availability. The default listing cap
+# of 50 is fine for "show me what's on", but availability has to see *every*
+# busy event in the window: a dropped event becomes free time that is not free.
+# Bounded all the same, so one pathological calendar cannot pull an unlimited
+# listing into memory.
+AVAILABILITY_EVENT_LIMIT = 1000
+
+# The URI scheme RFC 6638 addresses attendees by.
+_MAILTO = "mailto:"
+
+
+def _as_list(value: Any) -> list[Any]:
+    """Normalise an iCalendar multi-value property to a list.
+
+    icalendar returns a bare ``vCalAddress`` (a ``str`` subclass) when a
+    property occurs once and a list when it occurs several times. Iterating the
+    bare value walks its characters, which is how a single attendee used to come
+    back as ``"m,a,i,l,t,o,:,..."``.
+    """
+    if value is None:
+        return []
+    return list(value) if isinstance(value, list) else [value]
+
+
+def _address_key(address: Any) -> str:
+    """Case-insensitive calendar-user address without the ``mailto:`` scheme."""
+    text = str(address).strip()
+    if text.lower().startswith(_MAILTO):
+        text = text[len(_MAILTO) :]
+    return text.lower()
 
 
 async def _maybe_await(result: Any) -> Any:
@@ -54,6 +101,18 @@ _TODO_REMINDER_DESCRIPTION = "Todo reminder"
 # The VALARM actions Nextcloud actually schedules (ReminderService::REMINDER_TYPES).
 # RFC 5545 permits other IANA/X- tokens, which it stores but silently ignores.
 _VALARM_ACTIONS = frozenset({"DISPLAY", "EMAIL", "AUDIO"})
+
+
+def _calendar_is_transparent(response_elem: Any, ns: dict[str, str]) -> bool:
+    """Read CalDAV ``schedule-calendar-transp`` from a PROPFIND response.
+
+    Nextcloud exposes its per-calendar "never show me as busy" switch through
+    this property (RFC 4791 5.2.9). The value is an *element*, not text:
+    ``<c:schedule-calendar-transp><c:transparent/></c:schedule-calendar-transp>``.
+    A missing property means opaque, i.e. the calendar consumes time.
+    """
+    elem = response_elem.find(".//c:schedule-calendar-transp", ns)
+    return elem is not None and elem.find("./c:transparent", ns) is not None
 
 
 def _rrule_to_string(rrule: Any) -> str:
@@ -218,6 +277,20 @@ def _format_until(end_date: str, *, all_day: bool, tz: dt.tzinfo | None = None) 
     return parsed.astimezone(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
+def _until_anchor(dtstart: Any, start_str: str | None) -> Any:
+    """Return DTSTART as the caller wrote it, for anchoring a date-only UNTIL.
+
+    A fixed-offset start (``21:00-05:00``) is stored as UTC, so the stored
+    DTSTART no longer says which day "until June 30th" ends on. The caller's
+    offset still does.
+    """
+    if isinstance(dtstart, dt.datetime) and start_str:
+        caller = dt.datetime.fromisoformat(start_str.replace("Z", "+00:00"))
+        if caller.tzinfo is not None:
+            return caller
+    return dtstart
+
+
 def _occurrence_is_done(component: Any) -> bool:
     """True when a VTODO occurrence is finished.
 
@@ -276,6 +349,8 @@ class CalendarClient:
         """
         self.username = username
         self.base_url = base_url
+        # Resolved lazily from the principal on the first write with attendees.
+        self._organizer: vCalAddress | None = None
         # The UID (``username``) is the DAV path fallback until principal
         # discovery succeeds; the loginName (``auth_username``) is the
         # credential the app password authenticates against. They differ for
@@ -317,7 +392,7 @@ class CalendarClient:
         if home_url is None:
             return None
 
-        home_url = str(home_url)
+        home_url = unquote(str(home_url))
         if not home_url:
             return None
         if home_url.startswith("/"):
@@ -394,9 +469,117 @@ class CalendarClient:
                 "CalDAV principal discovery failed; using username path: %s", e
             )
 
+    async def _organizer_address(self) -> vCalAddress | None:
+        """The authenticated user as an RFC 6638 ``ORGANIZER``, or ``None``.
+
+        Nextcloud only runs iTIP scheduling (invitations *and* cancellations)
+        for an event whose ``ORGANIZER`` is one of the principal's
+        ``calendar-user-address-set`` entries. The Calendar web app adds it as
+        soon as an attendee is added; a raw CalDAV PUT has to do the same, or a
+        later DELETE sends attendees no CANCEL. The address therefore comes from
+        the server rather than from configuration, so it always matches.
+        """
+        cached = getattr(self, "_organizer", None)
+        if cached is not None:
+            return cached
+        try:
+            get_principal = getattr(self._dav_client, "get_principal", None)
+            principal = await _maybe_await(
+                get_principal() if get_principal else self._dav_client.principal()
+            )
+            addresses = await _maybe_await(principal.calendar_user_address_set())
+            mailto = next(
+                (a for a in addresses if a and a.lower().startswith(_MAILTO)), None
+            )
+            if mailto is None:
+                logger.warning(
+                    "Principal has no mailto: calendar-user-address (is an email "
+                    "set in the Nextcloud profile?); events are created without "
+                    "ORGANIZER and attendees will not receive cancellations"
+                )
+                return None
+            organizer = vCalAddress(mailto)
+            try:
+                display_name = await _maybe_await(principal.get_display_name())
+            except (caldav_error.DAVError, httpx.HTTPError, ValueError):
+                display_name = None
+            if display_name:
+                organizer.params["CN"] = vText(display_name)
+            self._organizer = organizer
+            return organizer
+        except (caldav_error.DAVError, httpx.HTTPError, ValueError) as e:
+            logger.warning("Could not resolve ORGANIZER address: %s", e)
+            return None
+
+    @staticmethod
+    def _apply_attendees(
+        component: Any, attendees_str: str, organizer: vCalAddress | None
+    ) -> None:
+        """Replace ``component``'s ATTENDEEs from a comma-separated address list.
+
+        Mirrors the Nextcloud Calendar web app: when there are attendees and an
+        organizer is known, ``ORGANIZER`` is set (an existing one is kept) and the
+        organizer is listed as an accepted CHAIR. New guests get
+        ``PARTSTAT=NEEDS-ACTION;RSVP=TRUE``. Guests that were already on the
+        event keep their parameters, so an update does not reset their replies.
+        """
+        existing = {_address_key(a): a for a in _as_list(component.get("ATTENDEE"))}
+        while "ATTENDEE" in component:
+            del component["ATTENDEE"]
+
+        emails: list[str] = []
+        for email in attendees_str.split(","):
+            email = email.strip()
+            if email.lower().startswith(_MAILTO):
+                email = email[len(_MAILTO) :]
+            if email and email.lower() not in (e.lower() for e in emails):
+                emails.append(email)
+        if not emails:
+            return
+
+        organizer_key = None
+        if "ORGANIZER" in component:
+            organizer_key = _address_key(component["ORGANIZER"])
+        elif organizer is not None:
+            component.add("organizer", organizer)
+            organizer_key = _address_key(organizer)
+
+        if organizer_key and organizer_key not in (e.lower() for e in emails):
+            if organizer_key in existing:
+                component.add("attendee", existing[organizer_key])
+            elif organizer is not None and _address_key(organizer) == organizer_key:
+                chair = vCalAddress(str(organizer))
+                if "CN" in organizer.params:
+                    chair.params["CN"] = organizer.params["CN"]
+                chair.params["CUTYPE"] = vText("INDIVIDUAL")
+                chair.params["ROLE"] = vText("CHAIR")
+                chair.params["PARTSTAT"] = vText("ACCEPTED")
+                component.add("attendee", chair)
+
+        for email in emails:
+            key = email.lower()
+            if key in existing:
+                component.add("attendee", existing[key])
+                continue
+            guest = vCalAddress(f"{_MAILTO}{email}")
+            guest.params["CUTYPE"] = vText("INDIVIDUAL")
+            if key == organizer_key:
+                guest.params["ROLE"] = vText("CHAIR")
+                guest.params["PARTSTAT"] = vText("ACCEPTED")
+            else:
+                guest.params["ROLE"] = vText("REQ-PARTICIPANT")
+                guest.params["PARTSTAT"] = vText("NEEDS-ACTION")
+                guest.params["RSVP"] = vText("TRUE")
+            component.add("attendee", guest)
+
     def _get_calendar_url(self, calendar_name: str) -> str:
-        """Get the full URL for a calendar."""
-        return f"{self._calendar_home_url}{calendar_name}/"
+        """Get the full URL for a calendar.
+
+        Names arrive decoded or percent-encoded (as they appear in hrefs), so
+        normalise to decoded before encoding once. Nextcloud calendar URIs never
+        contain a literal ``%``, so the ``unquote`` is lossless in practice.
+        """
+        return encode_dav_url(f"{self._calendar_home_url}{unquote(calendar_name)}/")
 
     def _get_calendar(self, calendar_name: str) -> AsyncCalendar:
         """Get an AsyncCalendar object for the given calendar name."""
@@ -511,6 +694,7 @@ class CalendarClient:
         <cs:calendar-color/>
         <ical:calendar-color/>
         <cs:source/>
+        <c:schedule-calendar-transp/>
     </d:prop>
 </d:propfind>"""
 
@@ -524,7 +708,11 @@ class CalendarClient:
         # expects a list of property *names* and would build its own body
         # (discarding this custom CalendarServer/Apple-namespace markup).
         response = await self._dav_client.propfind(
-            self._calendar_home_url,
+            # ``_calendar_home_url`` is stored decoded (see
+            # ``_calendar_home_url_from_home_set``), so encode it here like
+            # every other URL this client puts on the wire, rather than relying
+            # on the HTTP layer to normalise a space for us.
+            encode_dav_url(self._calendar_home_url),
             body=propfind_body,
             depth=1,
             headers={"X-NC-CalDAV-Webcal-Caching": "Off"},
@@ -558,7 +746,7 @@ class CalendarClient:
 
             calendar_url = href.text
             # Extract calendar name from URL
-            calendar_name = calendar_url.rstrip("/").split("/")[-1]
+            calendar_name = unquote(calendar_url.rstrip("/").split("/")[-1])
 
             # Skip if this is the calendar home itself
             if calendar_url.rstrip("/") == self._calendar_home_url.rstrip("/"):
@@ -600,6 +788,8 @@ class CalendarClient:
                 elif source_elem.text and source_elem.text.strip():
                     source = source_elem.text.strip()
 
+            transparent = _calendar_is_transparent(response_elem, ns)
+
             result.append(
                 {
                     "name": calendar_name,
@@ -609,6 +799,7 @@ class CalendarClient:
                     "href": calendar_url,
                     "read_only": is_subscribed,
                     "source": source,
+                    "transparent": transparent,
                 }
             )
 
@@ -623,7 +814,6 @@ class CalendarClient:
         color: str = "#1976D2",
     ) -> dict[str, Any]:
         """Create a new calendar with retry on 429 errors."""
-        require_writable("MKCALENDAR")
         await self._ensure_calendar_home()
         # Use custom MKCALENDAR XML instead of caldav library's make_calendar() due to:
         # 1. Missing CalendarServer namespace (cs:) in caldav's nsmap
@@ -669,7 +859,6 @@ class CalendarClient:
 
     async def delete_calendar(self, calendar_name: str) -> dict[str, Any]:
         """Delete a calendar."""
-        require_writable("DELETE")
         await self._ensure_calendar_home()
         # Use absolute URL for deletion
         calendar_url = self._get_calendar_url(calendar_name)
@@ -851,7 +1040,7 @@ class CalendarClient:
                 etag = props.get(dav.GetEtag.tag)
                 obj = AsyncEvent(
                     client=calendar.client,
-                    url=calendar.url.join(href),  # type: ignore[union-attr]  # ty: ignore[unresolved-attribute]  # url is always set for calendars
+                    url=calendar.url.join(encode_dav_url(href)),  # type: ignore[union-attr]  # ty: ignore[unresolved-attribute]  # url is always set for calendars
                     data=cal_data,
                     parent=calendar,
                     # caldav's ``etag`` property reads straight from ``props``,
@@ -867,12 +1056,16 @@ class CalendarClient:
         self, calendar_name: str, event_data: dict[str, Any]
     ) -> dict[str, Any]:
         """Create a new calendar event."""
-        require_writable("PUT")
         await self._ensure_calendar_home()
         calendar = self._get_calendar(calendar_name)
 
         event_uid = str(uuid.uuid4())
-        ical_content = self._create_ical_event(event_data, event_uid)
+        organizer = (
+            await self._organizer_address() if event_data.get("attendees") else None
+        )
+        ical_content = self._create_ical_event(
+            event_data, event_uid, organizer=organizer
+        )
 
         # caldav v3's _async_put raises PutError on HTTP failure
         event = await calendar.save_event(ical=ical_content)  # type: ignore[misc]  # ty: ignore[invalid-await]  # dual-mode
@@ -904,7 +1097,6 @@ class CalendarClient:
         Raises:
             DavPreconditionFailed: If the event changed since ``etag`` was read.
         """
-        require_writable("PUT")
         await self._ensure_calendar_home()
         calendar = self._get_calendar(calendar_name)
 
@@ -920,8 +1112,19 @@ class CalendarClient:
         if not etag:
             etag = await self._object_etag(event)
 
-        # Merge updates into existing iCal data
-        updated_ical = self._merge_ical_properties(event.data, event_data)  # type: ignore[arg-type]
+        # Merge updates into existing iCal data. An event stored with attendees
+        # but no ORGANIZER (written before #1497) gets one on any update, so a
+        # later delete still sends attendees a CANCEL.
+        stored = str(event.data or "")
+        needs_organizer = bool(event_data.get("attendees")) or (
+            "ATTENDEE" in stored and "ORGANIZER" not in stored
+        )
+        organizer = await self._organizer_address() if needs_organizer else None
+        updated_ical = self._merge_ical_properties(
+            event.data,  # type: ignore[arg-type]
+            event_data,
+            organizer=organizer,
+        )
 
         new_etag = await self._conditional_put(
             event, updated_ical, etag, kind="event", uid=event_uid
@@ -1067,7 +1270,6 @@ class CalendarClient:
         into a per-object "the server refused this event" message. Catching the
         ``DAVError`` base would have masked exactly those.
         """
-        require_writable("DELETE")
         await self._ensure_calendar_home()
         calendar = self._get_calendar(calendar_name)
 
@@ -1148,47 +1350,134 @@ class CalendarClient:
         logger.debug("Retrieved event %s", event_uid)
         return event_data, etag
 
+    async def _events_from_calendar(
+        self,
+        calendar: dict[str, Any],
+        start_datetime: dt.datetime | None,
+        end_datetime: dt.datetime | None,
+        filters: dict[str, Any] | None,
+        limiter: anyio.CapacityLimiter,
+        slots: list[list[dict[str, Any]]],
+        index: int,
+        limit: int = 50,
+        failures: list[dict[str, str]] | None = None,
+    ) -> None:
+        """One calendar's events, annotated, written into its own slot.
+
+        Failure is contained per calendar: a single unreachable or broken
+        calendar is logged and skipped, exactly as in the previous serial
+        loop, rather than cancelling the whole task group. ``failures``, when
+        given, collects what was skipped so a caller that cannot tolerate a
+        partial listing can say so -- an empty slot is indistinguishable from
+        a calendar that really had no events.
+        """
+        async with limiter:
+            try:
+                events = await self.get_calendar_events(
+                    calendar["name"], start_datetime, end_datetime, limit=limit
+                )
+            except Exception as e:
+                logger.warning(
+                    "Error getting events from calendar %s: %s", calendar["name"], e
+                )
+                if failures is not None:
+                    failures.append(
+                        {"calendar_name": calendar["name"], "error": str(e)}
+                    )
+                return
+
+        # Apply filters if provided
+        if filters:
+            events = self._apply_event_filters(events, filters)
+
+        # Add calendar info to each event
+        for event in events:
+            event["calendar_name"] = calendar["name"]
+            event["calendar_display_name"] = calendar.get(
+                "display_name", calendar["name"]
+            )
+            # The calendar's own "never show me as busy" switch. Carried per
+            # event because availability works on a flat event list and would
+            # otherwise have to re-resolve which calendar each one came from.
+            event["calendar_transparent"] = calendar.get("transparent", False)
+
+        slots[index] = events
+
     async def search_events_across_calendars(
         self,
         start_datetime: dt.datetime | None = None,
         end_datetime: dt.datetime | None = None,
         filters: dict[str, Any] | None = None,
+        limit: int = 50,
+        strict: bool = False,
+        failures: list[dict[str, str]] | None = None,
     ) -> list[dict[str, Any]]:
-        """Search events across all calendars with advanced filtering."""
+        """Search events across all calendars with advanced filtering.
+
+        ``limit`` is per calendar, and truncation is silent -- callers that
+        need every event in the window (availability, above all) must raise it
+        rather than accept a listing that merely looks complete.
+
+        ``strict`` decides what an unreadable calendar means. A listing can
+        reasonably show what it could reach, so the default keeps the
+        skip-and-warn behaviour. Availability cannot: a calendar that failed to
+        load contributes no busy time and therefore reads as free, which is the
+        confidently-wrong answer this whole path exists to avoid. Such a caller
+        passes ``strict=True`` and gets a ``ValueError`` naming the calendars.
+        A lenient caller can pass a ``failures`` list to learn which calendars
+        were skipped (``{"calendar_name", "error"}`` dicts).
+
+        The per-calendar REPORTs are fanned out via ``anyio.create_task_group``
+        instead of awaited one after another. The serial loop cost one full
+        round trip per calendar, so the runtime grew linearly with the number
+        of calendars while barely depending on how many events came back --
+        measured against a real account with 21 calendars, a one-day window
+        took 2.73 s and a 180-day window 2.93 s. The time was round trips, not
+        data.
+
+        Concurrency is bounded by ``CALENDAR_FANOUT``: an account with a
+        hundred calendars should not open a hundred simultaneous connections
+        to the Nextcloud instance.
+
+        Results are written into pre-allocated slots rather than appended, so
+        the returned order still follows the calendar order and does not
+        depend on which REPORT happens to finish first.
+        """
         await self._ensure_calendar_home()
+        if failures is None:
+            failures = []
         try:
             calendars = await self.list_calendars()
-            all_events = []
+            slots: list[list[dict[str, Any]]] = [[] for _ in calendars]
+            limiter = anyio.CapacityLimiter(CALENDAR_FANOUT)
 
-            for calendar in calendars:
-                try:
-                    events = await self.get_calendar_events(
-                        calendar["name"], start_datetime, end_datetime
+            async with anyio.create_task_group() as tg:
+                for index, calendar in enumerate(calendars):
+                    tg.start_soon(
+                        self._events_from_calendar,
+                        calendar,
+                        start_datetime,
+                        end_datetime,
+                        filters,
+                        limiter,
+                        slots,
+                        index,
+                        limit,
+                        failures,
                     )
 
-                    # Apply filters if provided
-                    if filters:
-                        events = self._apply_event_filters(events, filters)
-
-                    # Add calendar info to each event
-                    for event in events:
-                        event["calendar_name"] = calendar["name"]
-                        event["calendar_display_name"] = calendar.get(
-                            "display_name", calendar["name"]
-                        )
-
-                    all_events.extend(events)
-                except Exception as e:
-                    logger.warning(
-                        "Error getting events from calendar %s: %s", calendar["name"], e
-                    )
-                    continue
-
-            return all_events
+            events = [event for events in slots for event in events]
 
         except Exception as e:
             logger.error("Error searching events across calendars: %s", e)
             raise
+
+        if strict and failures:
+            raise ValueError(
+                f"Could not read {len(failures)} calendar(s): "
+                + "; ".join(f"{f['calendar_name']} ({f['error']})" for f in failures)
+            )
+        return events
 
     # ============= Todo/Task Operations (NEW) =============
 
@@ -1235,7 +1524,6 @@ class CalendarClient:
         self, calendar_name: str, todo_data: dict[str, Any]
     ) -> dict[str, Any]:
         """Create a new todo/task."""
-        require_writable("PUT")
         await self._ensure_calendar_home()
         calendar = self._get_calendar(calendar_name)
 
@@ -1271,7 +1559,6 @@ class CalendarClient:
         Raises:
             DavPreconditionFailed: If the todo changed since ``etag`` was read.
         """
-        require_writable("PUT")
         await self._ensure_calendar_home()
         calendar = self._get_calendar(calendar_name)
 
@@ -1309,6 +1596,15 @@ class CalendarClient:
                 "etag": new_etag,
                 "status_code": 200,
             }
+        except DavPreconditionFailed:
+            # Listed before the catch-all because it is not a failure of this
+            # call: it is the If-Match guard doing its job when another writer
+            # got there first. The tool layer already logs it at debug and
+            # translates it into an actionable error, so logging it as an error
+            # here would make every contended write look like a server fault --
+            # in exactly the concurrent-write scenario someone would be reading
+            # these logs to understand.
+            raise
         except Exception as e:
             logger.error("Error updating todo %s: %s", todo_uid, e)
             raise
@@ -1323,34 +1619,68 @@ class CalendarClient:
             calendar_name, todo_uid, cdav.CompFilter("VTODO"), "todo"
         )
 
+    async def _todos_from_calendar(
+        self,
+        calendar: dict[str, Any],
+        filters: dict[str, Any] | None,
+        limiter: anyio.CapacityLimiter,
+        slots: list[list[dict[str, Any]]],
+        index: int,
+        failures: list[dict[str, str]] | None = None,
+    ) -> None:
+        """One calendar's todos, annotated. Failure is contained per calendar."""
+        async with limiter:
+            try:
+                todos = await self.list_todos(calendar["name"], filters)
+            except Exception as e:
+                logger.warning(
+                    "Error getting todos from calendar %s: %s", calendar["name"], e
+                )
+                if failures is not None:
+                    failures.append(
+                        {"calendar_name": calendar["name"], "error": str(e)}
+                    )
+                return
+
+        # Add calendar info to each todo
+        for todo in todos:
+            todo["calendar_name"] = calendar["name"]
+            todo["calendar_display_name"] = calendar.get(
+                "display_name", calendar["name"]
+            )
+
+        slots[index] = todos
+
     async def search_todos_across_calendars(
-        self, filters: dict[str, Any] | None = None
+        self,
+        filters: dict[str, Any] | None = None,
+        failures: list[dict[str, str]] | None = None,
     ) -> list[dict[str, Any]]:
-        """Search todos across all calendars."""
+        """Search todos across all calendars.
+
+        Fanned out like :meth:`search_events_across_calendars` - same serial
+        round-trip problem, same bounded task group, same stable ordering, and
+        the same optional ``failures`` list for calendars that were skipped.
+        """
         await self._ensure_calendar_home()
         try:
             calendars = await self.list_calendars()
-            all_todos = []
+            slots: list[list[dict[str, Any]]] = [[] for _ in calendars]
+            limiter = anyio.CapacityLimiter(CALENDAR_FANOUT)
 
-            for calendar in calendars:
-                try:
-                    todos = await self.list_todos(calendar["name"], filters)
-
-                    # Add calendar info to each todo
-                    for todo in todos:
-                        todo["calendar_name"] = calendar["name"]
-                        todo["calendar_display_name"] = calendar.get(
-                            "display_name", calendar["name"]
-                        )
-
-                    all_todos.extend(todos)
-                except Exception as e:
-                    logger.warning(
-                        "Error getting todos from calendar %s: %s", calendar["name"], e
+            async with anyio.create_task_group() as tg:
+                for index, calendar in enumerate(calendars):
+                    tg.start_soon(
+                        self._todos_from_calendar,
+                        calendar,
+                        filters,
+                        limiter,
+                        slots,
+                        index,
+                        failures,
                     )
-                    continue
 
-            return all_todos
+            return [todo for todos in slots for todo in todos]
 
         except Exception as e:
             logger.error("Error searching todos across calendars: %s", e)
@@ -1433,7 +1763,9 @@ class CalendarClient:
                     dt_str,
                     tz_name,
                 )
-            return parsed, None
+            # fromisoformat gives a fixed-offset tzinfo whose tzname() is e.g.
+            # "UTC+02:00"; icalendar would emit it as an unresolvable TZID.
+            return parsed.astimezone(dt.UTC), None
 
         if zi is not None:
             return parsed.replace(tzinfo=zi), zi
@@ -1514,6 +1846,9 @@ class CalendarClient:
             trigger_dt = dt.datetime.fromisoformat(str(reminder["trigger_at"]))
             if trigger_dt.tzinfo is None:
                 trigger_dt = trigger_dt.replace(tzinfo=dt.UTC)
+            # RFC 5545 §3.8.6.3: an absolute trigger MUST be UTC. A fixed offset
+            # would otherwise be emitted as TZID="UTC+02:00".
+            trigger_dt = trigger_dt.astimezone(dt.UTC)
             # RELATED is deliberately dropped here: it has no meaning on an
             # absolute trigger and makes the property invalid.
             alarm.add("trigger", trigger_dt, parameters={"VALUE": "DATE-TIME"})
@@ -1722,7 +2057,12 @@ class CalendarClient:
                 )
             )
 
-    def _create_ical_event(self, event_data: dict[str, Any], event_uid: str) -> str:
+    def _create_ical_event(
+        self,
+        event_data: dict[str, Any],
+        event_uid: str,
+        organizer: vCalAddress | None = None,
+    ) -> str:
         """Create iCalendar content from event data."""
         cal = Calendar()
         cal.add("prodid", "-//Nextcloud MCP Server//EN")
@@ -1801,19 +2141,19 @@ class CalendarClient:
             recurrence_end_date = event_data.get("recurrence_end_date", "")
             if recurrence_end_date:
                 recurrence_rule = _rrule_with_until(
-                    recurrence_rule, recurrence_end_date, dtstart_value
+                    recurrence_rule,
+                    recurrence_end_date,
+                    _until_anchor(dtstart_value, start_str),
                 )
             event.add("rrule", vRecur.from_ical(recurrence_rule))
 
         # Add alarms/reminders
         self._apply_reminders(event, event_data, event_data.get("title", ""))
 
-        # Add attendees
+        # Add attendees (and ORGANIZER, without which Nextcloud sends no CANCEL)
         attendees = event_data.get("attendees", "")
         if attendees:
-            for email in attendees.split(","):
-                if email.strip():
-                    event.add("attendee", f"mailto:{email.strip()}")
+            self._apply_attendees(event, attendees, organizer)
 
         # Add timestamps
         now = dt.datetime.now(dt.UTC)
@@ -1835,6 +2175,11 @@ class CalendarClient:
             "description": str(component.get("description", "")),
             "location": str(component.get("location", "")),
             "status": str(component.get("status", "CONFIRMED")),
+            # TRANSP marks whether this event consumes time (RFC 5545
+            # 3.8.2.7). Nextcloud surfaces it as Busy/Free on the event.
+            # Without it a caller cannot tell that e.g. birthdays are
+            # explicitly non-blocking. Absent means OPAQUE.
+            "transp": str(component.get("transp", "OPAQUE")).upper(),
             "priority": int(component.get("priority", 5)),
             "privacy": str(component.get("class", "PUBLIC")),
             "url": str(component.get("url", "")),
@@ -1866,6 +2211,15 @@ class CalendarClient:
             tzid = dtend.params.get("TZID") if dtend.params else None
             if tzid:
                 event_data["end_tz"] = str(tzid)
+        elif dtstart is not None and component.get("duration") is not None:
+            # RFC 5545 3.6.1 lets an event carry DURATION instead of DTEND.
+            # Without this the event reads as zero-length, so anything working
+            # out how long it lasts -- availability above all -- silently
+            # treats it as not consuming any time.
+            duration = component.get("duration").dt
+            event_data["end_datetime"] = (dtstart.dt + duration).isoformat()
+            if "start_tz" in event_data:
+                event_data["end_tz"] = event_data["start_tz"]
 
         # Handle categories
         categories = component.get("categories")
@@ -1886,16 +2240,23 @@ class CalendarClient:
                 # Same key the update tool accepts, so a read value can be fed
                 # straight back in — the write side is recurrence_end_date.
                 event_data["recurrence_end_date"] = value.isoformat()
+        recurrence_id = component.get("recurrence-id")
+        if recurrence_id:
+            # An expanded occurrence carries RECURRENCE-ID but no RRULE; it is
+            # still one instance of a stored series, which bulk ops must know
+            # before writing by UID (#1499).
+            event_data["recurrence_id"] = recurrence_id.dt.isoformat()
 
         # Handle attendees
-        attendees = []
-        for attendee in component.get("attendee", []):
-            if isinstance(attendee, list):
-                attendees.extend(str(a).replace("mailto:", "") for a in attendee)
-            else:
-                attendees.append(str(attendee).replace("mailto:", ""))
+        # A single ATTENDEE comes back as a bare vCalAddress, not a list.
+        attendees = [
+            str(a).replace("mailto:", "") for a in _as_list(component.get("attendee"))
+        ]
         if attendees:
             event_data["attendees"] = ",".join(attendees)
+        organizer = component.get("organizer")
+        if organizer:
+            event_data["organizer"] = str(organizer).replace("mailto:", "")
 
         reminders = self._extract_valarms(component)
         if reminders:
@@ -2084,7 +2445,12 @@ class CalendarClient:
 
         cls._clamp_all_day_end(component)
 
-    def _merge_ical_properties(self, raw_ical: str, event_data: dict[str, Any]) -> str:
+    def _merge_ical_properties(
+        self,
+        raw_ical: str,
+        event_data: dict[str, Any],
+        organizer: vCalAddress | None = None,
+    ) -> str:
         """Merge new event data into existing raw iCal while preserving all properties.
 
         The event's own ``UID`` is carried through from ``raw_ical`` like any other
@@ -2139,14 +2505,23 @@ class CalendarClient:
 
                 # Handle attendees
                 if "attendees" in event_data:
-                    attendees_str = event_data["attendees"]
-                    # Remove all existing attendees first
-                    while "ATTENDEE" in component:
-                        del component["ATTENDEE"]
-                    if attendees_str:
-                        for email in attendees_str.split(","):
-                            if email.strip():
-                                component.add("attendee", f"mailto:{email.strip()}")
+                    self._apply_attendees(
+                        component, event_data["attendees"] or "", organizer
+                    )
+                elif (
+                    organizer is not None
+                    and "ATTENDEE" in component
+                    and "ORGANIZER" not in component
+                ):
+                    # Re-apply the stored guests: keeps their parameters and
+                    # adds the missing ORGANIZER + CHAIR.
+                    self._apply_attendees(
+                        component,
+                        ",".join(
+                            _address_key(a) for a in _as_list(component["ATTENDEE"])
+                        ),
+                        organizer,
+                    )
 
                 # Handle reminders (VALARM). Omitting all reminder arguments
                 # preserves the stored alarms; ``reminders: []`` clears them.
@@ -2202,7 +2577,10 @@ class CalendarClient:
                             rrule_str = _rrule_with_until(
                                 rrule_str,
                                 end_date,
-                                dtstart.dt if dtstart else None,
+                                _until_anchor(
+                                    dtstart.dt if dtstart else None,
+                                    event_data.get("start_datetime"),
+                                ),
                                 replace=not caller_supplied_rule,
                             )
                         component["RRULE"] = vRecur.from_ical(rrule_str)
@@ -2267,7 +2645,8 @@ class CalendarClient:
         if parsed_dt.tzinfo is None:
             parsed_dt = parsed_dt.replace(tzinfo=dt.UTC)
 
-        return parsed_dt
+        # Normalize fixed offsets to UTC so no TZID="UTC+02:00" is emitted.
+        return parsed_dt.astimezone(dt.UTC)
 
     @staticmethod
     def _is_date_only(value: str) -> bool:
@@ -2745,11 +3124,53 @@ class CalendarClient:
 
     # ============= Legacy Methods (for backward compatibility) =============
 
+    @staticmethod
+    def _bulk_targets(
+        events: list[dict[str, Any]], apply_to_series: bool, operation: str
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Split matched events into ``(targets, skipped)``, one entry per stored event.
+
+        A date-window listing expands a recurring series into one dict per
+        occurrence, but every write is by UID and hits the whole series (#1499).
+        So each (calendar, UID) is acted on once, and a recurring series only
+        when ``apply_to_series`` is set. ``move`` recreates the event from the
+        occurrence's fields, which would flatten the series, so it never takes one.
+        """
+        targets: list[dict[str, Any]] = []
+        skipped: list[dict[str, Any]] = []
+        seen: set[tuple[Any, str]] = set()
+        for event in events:
+            key = (event.get("calendar_name"), event["uid"])
+            if key in seen:
+                continue
+            seen.add(key)
+            in_series = event.get("recurring") or event.get("recurrence_id")
+            if in_series and (operation == "move" or not apply_to_series):
+                skipped.append(
+                    {
+                        "uid": event["uid"],
+                        "status": "skipped",
+                        "title": event.get("title", ""),
+                        "error": (
+                            "recurring series cannot be moved in bulk"
+                            if operation == "move"
+                            else "part of a recurring series; the "
+                            f"{operation} would apply to every occurrence. "
+                            "Pass apply_to_series=true to confirm."
+                        ),
+                    }
+                )
+            else:
+                targets.append(event)
+        return targets, skipped
+
     async def bulk_update_events(
-        self, filter_criteria: dict[str, Any], update_data: dict[str, Any]
+        self,
+        filter_criteria: dict[str, Any],
+        update_data: dict[str, Any],
+        apply_to_series: bool = False,
     ) -> dict[str, Any]:
         """Bulk update events matching filter criteria."""
-        require_writable("PUT")
         await self._ensure_calendar_home()
         try:
             start_datetime = None
@@ -2767,11 +3188,12 @@ class CalendarClient:
                 filters=filter_criteria,
             )
 
+            targets, skipped = self._bulk_targets(events, apply_to_series, "update")
             updated_count = 0
             failed_count = 0
-            results = []
+            results = list(skipped)
 
-            for event in events:
+            for event in targets:
                 try:
                     await self.update_event(
                         event["calendar_name"], event["uid"], update_data
@@ -2796,15 +3218,98 @@ class CalendarClient:
                     )
 
             return {
-                "total_found": len(events),
+                "total_found": len(targets) + len(skipped),
                 "updated_count": updated_count,
                 "failed_count": failed_count,
+                "skipped_count": len(skipped),
                 "results": results,
             }
 
         except Exception as e:
             logger.error("Error in bulk update: %s", e)
             raise
+
+    @staticmethod
+    def _availability_timezone(name: Any) -> dt.tzinfo:
+        """Resolve the zone the windows are built in, refusing a bad name.
+
+        Deliberately not ``_resolve_timezone``, which falls back to floating
+        local time on an unknown name. That is right for storing an event --
+        the time was still given -- but wrong here: business hours and
+        preferred times mean nothing without the zone they are expressed in, so
+        ``timezone="America/New_Yrok"`` would answer confidently in the
+        server's zone and never say it had ignored the request.
+        """
+        text = str(name or "").strip()
+        if not text:
+            # The server's *current* UTC offset, not its IANA zone -- the
+            # stdlib cannot name the latter. A window that crosses a DST change
+            # is therefore built on today's offset, which is the reason to pass
+            # an explicit zone rather than rely on this.
+            return dt.datetime.now().astimezone().tzinfo or dt.UTC
+        try:
+            return ZoneInfo(text)
+        except (ZoneInfoNotFoundError, ValueError) as e:
+            raise ValueError(
+                f"Unknown timezone {text!r}; expected an IANA name such as "
+                "'Europe/Amsterdam'"
+            ) from e
+
+    async def _attendee_busy_spans(
+        self,
+        attendees: list[str],
+        start: dt.datetime,
+        end: dt.datetime,
+        tz: dt.tzinfo,
+    ) -> list[Span]:
+        """Busy spans for other people, via the RFC 6638 scheduling outbox.
+
+        The organizer POSTs a VFREEBUSY REQUEST naming the attendees and the
+        server answers with one free/busy reply per recipient. This is the only
+        way to see time on a calendar we cannot read.
+
+        An attendee the server refuses to report on raises rather than being
+        skipped: treating "I could not check Bob" as "Bob is free" is exactly
+        the kind of confident-wrong answer issue #1394 is about.
+        """
+        get_principal = getattr(self._dav_client, "get_principal", None)
+        principal = await _maybe_await(
+            get_principal() if get_principal else self._dav_client.principal()
+        )
+
+        recipients = [
+            address if address.lower().startswith(_MAILTO) else f"{_MAILTO}{address}"
+            for address in attendees
+        ]
+        replies = await _maybe_await(principal.freebusy_request(start, end, recipients))
+
+        # Keys come back as the recipient URI the server echoes, whose case and
+        # mailto: prefix need not match what we sent.
+        by_address = {
+            key.lower().removeprefix(_MAILTO): value
+            for key, value in replies.items()
+            if key != "errors"
+        }
+        error_by_address = {
+            key.lower().removeprefix(_MAILTO): value
+            for key, value in (replies.get("errors") or {}).items()
+        }
+
+        spans: list[Span] = []
+        for recipient in recipients:
+            address = recipient.lower().removeprefix(_MAILTO)
+            if address in error_by_address:
+                raise ValueError(
+                    f"Free/busy lookup for {address} failed: "
+                    f"{error_by_address[address]}"
+                )
+            reply = by_address.get(address)
+            if reply is None or not reply.data:
+                raise ValueError(
+                    f"The server returned no free/busy information for {address}"
+                )
+            spans.extend(busy_spans_from_vfreebusy(reply.data, tz))
+        return spans
 
     async def find_availability(
         self,
@@ -2813,11 +3318,79 @@ class CalendarClient:
         start_datetime: dt.datetime | None = None,
         end_datetime: dt.datetime | None = None,
         constraints: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
-        """Find available time slots for scheduling.
+    ) -> dict[str, Any]:
+        """Find free time slots of at least ``duration_minutes``.
 
-        Note: This is a simplified stub that returns empty list.
-        Full implementation would require complex free/busy analysis.
+        Busy time is every opaque, non-cancelled event in the user's own
+        calendars within the window, plus -- when ``attendees`` are given --
+        each attendee's free/busy as reported by the scheduling outbox. What is
+        left of the candidate windows (``constraints``) is returned as maximal
+        free spans, longest-possible rather than sliced onto a grid.
+
+        ``constraints`` keys: ``business_hours_only``, ``exclude_weekends``,
+        ``preferred_times``, ``include_all_day``, ``timezone``. An unknown
+        ``timezone`` raises; a malformed entry in ``preferred_times`` is logged
+        and skipped, since one typo in a hint should not fail the query, and
+        overlapping entries are merged.
+
+        Returns the slots together with the window they were computed over, so
+        the caller can report what was actually searched rather than echoing a
+        request that may have left the range open.
         """
-        logger.warning("find_availability is not fully implemented with AsyncDavClient")
-        return []
+        if duration_minutes <= 0:
+            raise ValueError("duration_minutes must be positive")
+
+        constraints = constraints or {}
+        tz = self._availability_timezone(constraints.get("timezone"))
+
+        now = dt.datetime.now(tz)
+        start = to_aware(start_datetime, tz) or now
+        # A slot in the past is not availability, whatever the caller asked for.
+        start = max(start, now)
+        end = to_aware(end_datetime, tz) or start + dt.timedelta(days=7)
+        if end <= start:
+            raise ValueError("date_range_end must be after date_range_start")
+
+        # strict: a calendar that failed to load contributes no busy time, so a
+        # silent skip would offer its booked hours as free -- the same reason
+        # _attendee_busy_spans raises rather than shrugging off a missing reply.
+        events = await self.search_events_across_calendars(
+            start_datetime=start,
+            end_datetime=end,
+            limit=AVAILABILITY_EVENT_LIMIT,
+            strict=True,
+        )
+        busy = busy_spans_from_events(
+            events,
+            tz=tz,
+            include_all_day=bool(constraints.get("include_all_day")),
+        )
+
+        attendees = [address for address in (attendees or []) if address.strip()]
+        if attendees:
+            busy.extend(await self._attendee_busy_spans(attendees, start, end, tz))
+
+        windows = daily_windows(
+            start,
+            end,
+            tz=tz,
+            business_hours_only=bool(constraints.get("business_hours_only", True)),
+            exclude_weekends=bool(constraints.get("exclude_weekends", True)),
+            preferred_times=parse_time_ranges(constraints.get("preferred_times")),
+        )
+        slots = free_slots(windows, busy, dt.timedelta(minutes=duration_minutes))
+
+        logger.debug(
+            "Found %d free slot(s) of >=%d min between %s and %s (%d busy span(s))",
+            len(slots),
+            duration_minutes,
+            start,
+            end,
+            len(busy),
+        )
+        return {
+            "slots": [slot_to_dict(slot) for slot in slots],
+            "range_start": start.isoformat(),
+            "range_end": end.isoformat(),
+            "attendees_checked": attendees,
+        }

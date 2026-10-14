@@ -18,8 +18,20 @@ from nextcloud_mcp_server.observability.metrics import (
 )
 
 from .base import BaseNextcloudClient
+from .dav_urls import encode_dav_path
 
 logger = logging.getLogger(__name__)
+
+# The ``{"OCS-APIRequest": "true"}`` headers throughout this module are
+# deliberately NOT ``ocs.OCS_REQUEST_HEADERS``. These are DAV requests
+# (PROPFIND / PUT / MKCOL / REPORT / MOVE / COPY), not OCS ones: they send the
+# header only to identify themselves as API traffic to Nextcloud's CSRF check,
+# and Sabre answers them in XML. The OCS constant also carries
+# ``Accept: application/json``, which would be a lie here. Most of these sites
+# additionally carry request-specific ``Depth`` / ``Content-Type`` values, so
+# there is nothing shared left to hoist -- keep writing them inline. The guard
+# in ``tests/unit/test_ocs_headers_are_shared`` only rejects the OCS+JSON
+# pairing, so these stay legal by construction rather than by exemption.
 
 
 class OversizeDownload(Exception):
@@ -118,28 +130,17 @@ def _verify_content_length(response: Response, received: int, label: str) -> Non
 # Paging defaults for WebDAV SEARCH. Nextcloud's SEARCH returns a server-default
 # page (~100 results) when no ``<d:nresults>`` is sent, silently truncating large
 # folders. ``search_files_all`` pages explicitly to fetch the complete result set.
-WEBDAV_SEARCH_PAGE_SIZE = 500
+# Small enough that one page returns well inside the client read timeout even on a
+# slow instance: a single 50k-row SEARCH over a ~10k-file folder exceeded 30 s and
+# the resulting truncated discovery purged the index (Deck #1373).
+WEBDAV_SEARCH_PAGE_SIZE = 1000
+# Nextcloud's SEARCH (icewind/searchdav) reads the offset from its *own* XML
+# namespace, not ``DAV:`` -- a ``<d:firstresult>`` is silently ignored.
+SEARCHDAV_NS = "https://github.com/icewind1991/SearchDAV/ns"
 # Hard ceiling so a pathologically large folder can't drive an unbounded crawl.
 # Crossing it is logged as a truncation warning (and surfaced via a metric) so the
 # cap can never again silently hide files.
 WEBDAV_SEARCH_MAX_RESULTS = 50000
-
-
-def _encode_dav_path(path: str) -> str:
-    """Percent-encode a *decoded* DAV path for use in a request URL/header.
-
-    Paths flow through this client already URL-decoded (e.g. ``unquote`` on the
-    ``<d:href>`` of a PROPFIND/REPORT response, or raw user-supplied paths from
-    MCP tools), so characters like ``#``, ``,`` and spaces reach httpx verbatim.
-    An unencoded ``#`` is parsed as a URL fragment and silently truncates the
-    request path → spurious 404 on otherwise-valid files (issue: OHR-Bench
-    ingest, card 309). ``quote`` with ``safe="/"`` encodes the unsafe characters
-    while preserving the path separators; ASCII-only paths are unchanged.
-
-    Encode exactly once: the input is decoded, so a literal ``%`` becomes
-    ``%25`` (correct) rather than being mistaken for an existing escape.
-    """
-    return quote(path, safe="/")
 
 
 def _reject_path_traversal(path: str) -> str:
@@ -175,15 +176,33 @@ def _normalize_etag(raw: Optional[str]) -> Optional[str]:
     representation cannot drift between the value we hand out and the value
     ``_write_precondition_header`` expects to re-quote.
 
-    Known wart, unchanged from the ad-hoc ``.strip('"')`` calls this replaces: a
-    weak validator (``W/"abc"``) comes out as ``W/"abc`` — ``strip`` only removes
-    characters from the *ends*, and the leading ``W`` protects the opening quote.
-    The result is usable as neither an etag nor an ``If-Match`` value (RFC 9110
-    requires strong comparison there anyway). Nextcloud does not emit weak etags
-    for files, so this has never bitten; named and pinned by a test rather than
-    left to be rediscovered.
+    Two shapes need repairing beyond the quotes:
+
+    *Weak validators.* ``W/"abc"`` used to come out as ``W/"abc`` because
+    ``strip`` only removes characters from the *ends* and the leading ``W``
+    protected the opening quote — usable as neither an etag nor an ``If-Match``
+    value (RFC 9110 requires strong comparison there anyway). The prefix is now
+    removed first.
+
+    *Content-coding suffixes.* Apache's ``mod_deflate`` appends ``-gzip`` (and
+    front ends that compress with zstd append ``-zstd``) to the
+    ETag of every compressed response unless ``DeflateAlterETag NoChange`` is
+    set; ``AddSuffix`` is the default and the directive did not exist before
+    Apache 2.4.15, so many deployments never set it. The etag a caller reads
+    back is then not the etag the origin stored, and handing it to ``If-Match``
+    makes Nextcloud reject the write — so every overwrite of an existing file
+    fails behind such a proxy, with an error that reads like a real conflict.
     """
-    return raw.strip('"') if raw is not None else None
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if cleaned.startswith("W/"):
+        cleaned = cleaned[2:]
+    cleaned = cleaned.strip('"')
+    for suffix in ("-gzip", "-br", "-deflate", "-zstd"):
+        if cleaned.endswith(suffix):
+            return cleaned[: -len(suffix)]
+    return cleaned
 
 
 #: Collection holding one file's comments, addressed by file id.
@@ -333,7 +352,7 @@ def _write_precondition_header(if_match: Optional[str]) -> dict[str, str]:
         return {"If-None-Match": "*"}
     if if_match == "*":
         return {"If-Match": "*"}
-    return {"If-Match": f'"{if_match}"'}
+    return {"If-Match": f'"{_normalize_etag(if_match)}"'}
 
 
 def _write_conflict_result(
@@ -400,7 +419,7 @@ class WebDAVClient(BaseNextcloudClient):
     def _webdav_path(self, path: str) -> str:
         """Build the request path for ``path`` under the user's DAV root.
 
-        Percent-encodes the caller-supplied portion (see ``_encode_dav_path``)
+        Percent-encodes the caller-supplied portion (see ``encode_dav_path``)
         so names with ``#``, commas, or spaces don't truncate/404; the base
         ``/remote.php/dav/files/<principal>`` segment is left as-is.
 
@@ -415,7 +434,7 @@ class WebDAVClient(BaseNextcloudClient):
         """
         safe_path = _reject_path_traversal(path)
         return (
-            f"{self._get_webdav_base_path()}/{_encode_dav_path(safe_path.lstrip('/'))}"
+            f"{self._get_webdav_base_path()}/{encode_dav_path(safe_path.lstrip('/'))}"
         )
 
     async def delete_resource(self, path: str) -> Dict[str, Any]:
@@ -1279,7 +1298,7 @@ class WebDAVClient(BaseNextcloudClient):
             properties: List of property names to retrieve (defaults to basic set)
             order_by: List of (property, direction) tuples for sorting, e.g. [("getlastmodified", "descending")]
             limit: Maximum number of results to return
-            offset: Number of leading results to skip (``<d:firstresult>``). Note
+            offset: Number of leading results to skip (``<sd:firstresult>``). Note
                 that not every Nextcloud release honours offset paging; callers
                 that need guaranteed completeness should use ``search_files_all``,
                 which detects an ignored offset and falls back.
@@ -1362,7 +1381,7 @@ class WebDAVClient(BaseNextcloudClient):
 
         A plain ``search_files`` with no ``limit`` returns only Nextcloud's default
         page (~100), silently dropping the rest of a large folder. This method pages
-        with ``<d:firstresult>`` until a short page signals the end. If the server
+        with ``<sd:firstresult>`` until a short page signals the end. If the server
         ignores the offset (a page repeats results already seen), it falls back to a
         single fetch with an explicit large ``nresults`` so completeness never depends
         on offset support.
@@ -1400,7 +1419,7 @@ class WebDAVClient(BaseNextcloudClient):
         page_size: int,
         max_results: int,
     ) -> Optional[List[Dict[str, Any]]]:
-        """Page the SEARCH with ``<d:firstresult>`` until exhausted.
+        """Page the SEARCH with ``<sd:firstresult>`` until exhausted.
 
         Returns the accumulated rows, or ``None`` when the server ignores the
         offset (a page repeats already-seen rows, or an offset page errors) and
@@ -1561,22 +1580,23 @@ class WebDAVClient(BaseNextcloudClient):
         else:
             orderby_xml = ""
 
-        # Build limit clause. ``<d:nresults>`` caps the page size; ``<d:firstresult>``
-        # is the paging offset. Nextcloud silently ignores an unsupported offset
-        # (returns the first page again) rather than erroring -- ``search_files_all``
-        # detects that non-progress and falls back to a single bounded fetch.
+        # Build limit clause. ``<d:nresults>`` caps the page size; ``<sd:firstresult>``
+        # is the paging offset, in the searchdav namespace (see ``SEARCHDAV_NS``).
+        # A server that still ignores it returns the first page again rather than
+        # erroring -- ``search_files_all`` detects that non-progress and falls back
+        # to a single bounded fetch.
         limit_parts = []
         if limit:
             limit_parts.append(f"<d:nresults>{limit}</d:nresults>")
         # ``is not None`` (not truthiness) so a future explicit offset=0 is
         # emitted rather than silently dropped.
         if offset is not None:
-            limit_parts.append(f"<d:firstresult>{offset}</d:firstresult>")
+            limit_parts.append(f"<sd:firstresult>{offset}</sd:firstresult>")
         limit_xml = f"<d:limit>{''.join(limit_parts)}</d:limit>" if limit_parts else ""
 
         # Construct the full SEARCH XML
         search_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
-<d:searchrequest xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns">
+<d:searchrequest xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns" xmlns:sd="{SEARCHDAV_NS}">
     <d:basicsearch>
         <d:select>
             <d:prop>
@@ -2673,3 +2693,287 @@ class WebDAVClient(BaseNextcloudClient):
 
         response.raise_for_status()
         return True
+
+    # -- Trash bin and file versions ----------------------------------------
+    #
+    # Nextcloud serves both from dedicated DAV endpoints rather than the files
+    # endpoint:
+    #   /remote.php/dav/trashbin/<principal>/trash
+    #   /remote.php/dav/versions/<principal>/versions/<fileid>
+    # Restoring is a MOVE into a "restore" collection in both cases -- that is
+    # the interface Nextcloud provides, not a workaround.
+
+    _TRASH_PROPS = (
+        ("trashbin_filename", "{http://nextcloud.org/ns}trashbin-filename"),
+        ("original_location", "{http://nextcloud.org/ns}trashbin-original-location"),
+        ("deleted_at", "{http://nextcloud.org/ns}trashbin-deletion-time"),
+        ("size", "{DAV:}getcontentlength"),
+    )
+
+    _VERSION_PROPS = (
+        ("size", "{DAV:}getcontentlength"),
+        ("modified", "{DAV:}getlastmodified"),
+        ("label", "{http://nextcloud.org/ns}version-label"),
+    )
+
+    def _trashbin_base(self) -> str:
+        return f"/remote.php/dav/trashbin/{self._principal_or_username()}"
+
+    def _versions_base(self) -> str:
+        return f"/remote.php/dav/versions/{self._principal_or_username()}"
+
+    @staticmethod
+    def _propfind_body(props: tuple[tuple[str, str], ...]) -> str:
+        lines = []
+        for _, qualified in props:
+            namespace, _, local = qualified.partition("}")
+            namespace = namespace.lstrip("{")
+            prefix = "d" if namespace == "DAV:" else "nc"
+            lines.append(f"<{prefix}:{local} />")
+        inner = "".join(lines)
+        return (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<d:propfind xmlns:d="DAV:" xmlns:nc="http://nextcloud.org/ns">'
+            f"<d:prop>{inner}</d:prop>"
+            "</d:propfind>"
+        )
+
+    @staticmethod
+    def _read_props(
+        response_elem: "ET.Element", props: tuple[tuple[str, str], ...]
+    ) -> Dict[str, Any]:
+        """Read the requested properties out of a multistatus response.
+
+        Only the ``200 OK`` propstat block is consulted. A response carries one
+        block per status, and the 404 one lists the properties the server does
+        *not* have -- folding those in would fabricate values for them.
+        """
+        # _dav_props_ok keys by local name; the tables here carry the fully
+        # qualified name, so strip the namespace before the lookup.
+        available = _dav_props_ok(response_elem)
+        return {
+            key: available.get(qualified.rpartition("}")[2]) for key, qualified in props
+        }
+
+    async def list_trash(self) -> List[Dict[str, Any]]:
+        """List the files currently in the trash bin."""
+        await self._ensure_principal_id()
+        response = await self._make_request(
+            "PROPFIND",
+            f"{self._trashbin_base()}/trash",
+            content=self._propfind_body(self._TRASH_PROPS),
+            headers={
+                "Depth": "1",
+                "Content-Type": "application/xml",
+                "OCS-APIRequest": "true",
+            },
+        )
+
+        root = ET.fromstring(response.content)
+        items: List[Dict[str, Any]] = []
+        for response_elem in root.findall(".//{DAV:}response"):
+            href_elem = response_elem.find("{DAV:}href")
+            if href_elem is None or not href_elem.text:
+                continue
+            href = href_elem.text
+            entry_id = unquote(href.rstrip("/").split("/")[-1])
+            # The 'trash' collection itself is not an entry.
+            if not entry_id or entry_id == "trash":
+                continue
+            entry = self._read_props(response_elem, self._TRASH_PROPS)
+            entry["id"] = entry_id
+            entry["href"] = href
+            items.append(entry)
+        return items
+
+    async def restore_from_trash(self, entry_id: str) -> Dict[str, Any]:
+        """Restore a trashed entry to the location it was deleted from."""
+        await self._ensure_principal_id()
+        source = f"{self._trashbin_base()}/trash/{quote(entry_id, safe='')}"
+        destination = f"{self._trashbin_base()}/restore/{quote(entry_id, safe='')}"
+        # No Overwrite header: "restore" is a virtual collection, and with
+        # "Overwrite: F" Sabre reports HTTP 412 "destination node already
+        # exists" even when nothing sits at the original location. Nextcloud's
+        # own web UI does not send the header either.
+        await self._make_request(
+            "MOVE",
+            source,
+            headers={
+                "Destination": self._resolve_url(destination),
+                "OCS-APIRequest": "true",
+            },
+        )
+        return {"restored": entry_id}
+
+    async def list_versions(
+        self, path: str, *, file_id: Optional[str | int] = None
+    ) -> Dict[str, Any]:
+        """List the stored previous versions of a file.
+
+        ``file_id`` lets a caller that already resolved the path (e.g. the
+        MCP tool layer, which does so for the excluded-tag guard) skip a
+        second ``get_fileid`` round-trip. Resolved internally when omitted,
+        so the method still works standalone.
+        """
+        await self._ensure_principal_id()
+        if file_id is None:
+            file_id = await self.get_fileid(path)
+        if not file_id:
+            raise ValueError(f"No file id for path: {path}")
+
+        response = await self._make_request(
+            "PROPFIND",
+            f"{self._versions_base()}/versions/{file_id}",
+            content=self._propfind_body(self._VERSION_PROPS),
+            headers={
+                "Depth": "1",
+                "Content-Type": "application/xml",
+                "OCS-APIRequest": "true",
+            },
+        )
+
+        root = ET.fromstring(response.content)
+        versions: List[Dict[str, Any]] = []
+        for response_elem in root.findall(".//{DAV:}response"):
+            href_elem = response_elem.find("{DAV:}href")
+            if href_elem is None or not href_elem.text:
+                continue
+            version_id = unquote(href_elem.text.rstrip("/").split("/")[-1])
+            # The collection itself is named after the file id.
+            if not version_id or version_id == str(file_id):
+                continue
+            entry = self._read_props(response_elem, self._VERSION_PROPS)
+            entry["version_id"] = version_id
+            versions.append(entry)
+        return {"path": path, "file_id": file_id, "versions": versions}
+
+    async def restore_version(
+        self, path: str, version_id: str, *, file_id: Optional[str | int] = None
+    ) -> Dict[str, Any]:
+        """Roll a file back to an earlier version.
+
+        The current content is not lost: Nextcloud stores it as a version in
+        turn, so the rollback itself can be undone.
+
+        ``file_id``: see :meth:`list_versions`.
+        """
+        await self._ensure_principal_id()
+        if file_id is None:
+            file_id = await self.get_fileid(path)
+        if not file_id:
+            raise ValueError(f"No file id for path: {path}")
+
+        source = (
+            f"{self._versions_base()}/versions/{file_id}/{quote(version_id, safe='')}"
+        )
+        destination = f"{self._versions_base()}/restore/target"
+        await self._make_request(
+            "MOVE",
+            source,
+            headers={
+                "Destination": self._resolve_url(destination),
+                "OCS-APIRequest": "true",
+            },
+        )
+        return {"path": path, "restored_version": version_id}
+
+    # -- File tags (systemtags) ---------------------------------------------
+    #
+    # The client already covered tags (create/assign/remove/search); only two
+    # read paths were missing: list every tag, and list the tags of one file.
+
+    _TAG_PROPFIND = """<?xml version="1.0"?>
+<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+  <d:prop>
+    <oc:id/>
+    <oc:display-name/>
+    <oc:user-visible/>
+    <oc:user-assignable/>
+  </d:prop>
+</d:propfind>"""
+
+    async def list_tags(self) -> List[Dict[str, Any]]:
+        """Every system tag defined on this instance."""
+        response = await self._make_request(
+            "PROPFIND",
+            "/remote.php/dav/systemtags/",
+            headers={
+                "Depth": "1",
+                "Content-Type": "text/xml",
+                "OCS-APIRequest": "true",
+            },
+            content=self._TAG_PROPFIND,
+        )
+
+        return self._tags_from_multistatus(ET.fromstring(response.content))
+
+    @staticmethod
+    def _tags_from_multistatus(root: Any) -> List[Dict[str, Any]]:
+        """Extract tags from a systemtags PROPFIND response.
+
+        The collection itself comes back as a response element and is skipped.
+        An entry without an id or display name cannot be used for anything, so
+        it is dropped rather than surfaced with placeholder values.
+        """
+        tags: List[Dict[str, Any]] = []
+        for response_elem in root.findall("{DAV:}response"):
+            href = response_elem.find("{DAV:}href")
+            if href is None or href.text == "/remote.php/dav/systemtags/":
+                continue
+            name_elem = response_elem.find(".//{http://owncloud.org/ns}display-name")
+            id_elem = response_elem.find(".//{http://owncloud.org/ns}id")
+            # An entry without a usable id or name cannot be acted on, and an
+            # empty display name would also make the sort key ambiguous.
+            if id_elem is None or not id_elem.text:
+                continue
+            if name_elem is None or not (name_elem.text or "").strip():
+                continue
+            assignable = response_elem.find(
+                ".//{http://owncloud.org/ns}user-assignable"
+            )
+            tags.append(
+                {
+                    "id": int(id_elem.text),
+                    "name": name_elem.text or "",
+                    "assignable": (assignable is None or assignable.text != "false"),
+                }
+            )
+        return sorted(tags, key=lambda t: t["name"].lower())
+
+    async def get_file_tags(self, path: str) -> Dict[str, Any]:
+        """The tags assigned to one file.
+
+        Nextcloud only reports tag *ids* on the file, so the names are looked
+        up from the full list. That is one extra call, but ids alone are of
+        little use to the caller -- and unguessable for a language model.
+        """
+        file_id = await self.get_fileid(path)
+        if not file_id:
+            raise ValueError(f"No file id for path: {path}")
+
+        response = await self._make_request(
+            "PROPFIND",
+            f"/remote.php/dav/systemtags-relations/files/{file_id}",
+            headers={
+                "Depth": "1",
+                "Content-Type": "text/xml",
+                "OCS-APIRequest": "true",
+            },
+            content=self._TAG_PROPFIND,
+        )
+
+        root = ET.fromstring(response.content)
+        ids: List[int] = []
+        for id_elem in root.findall(".//{http://owncloud.org/ns}id"):
+            if id_elem.text and id_elem.text.isdigit():
+                ids.append(int(id_elem.text))
+
+        names = {t["id"]: t["name"] for t in await self.list_tags()}
+        return {
+            "path": path,
+            "file_id": file_id,
+            "tags": [
+                {"id": i, "name": names.get(i, f"(unknown tag {i})")}
+                for i in sorted(set(ids))
+            ],
+        }

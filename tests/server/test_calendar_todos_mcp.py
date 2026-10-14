@@ -39,7 +39,7 @@ async def test_mcp_todo_complete_workflow(
                 "categories": "testing,mcp",
             },
         )
-        assert create_result.isError is False
+        assert create_result.is_error is False
 
         # Extract UID from the result
         result_data = create_result.content[0].text
@@ -62,7 +62,7 @@ async def test_mcp_todo_complete_workflow(
             "nc_calendar_list_todos",
             {"calendar_name": calendar_name},
         )
-        assert list_result.isError is False
+        assert list_result.is_error is False
 
         list_data = json.loads(list_result.content[0].text)
         assert "todos" in list_data
@@ -81,7 +81,7 @@ async def test_mcp_todo_complete_workflow(
                 "percent_complete": 50,
             },
         )
-        assert update_result.isError is False
+        assert update_result.is_error is False
 
         # 5. Verify update via client
         todos = await nc_client.calendar.list_todos(calendar_name)
@@ -97,7 +97,7 @@ async def test_mcp_todo_complete_workflow(
             "nc_calendar_delete_todo",
             {"calendar_name": calendar_name, "todo_uid": todo_uid},
         )
-        assert delete_result.isError is False
+        assert delete_result.is_error is False
 
         # 7. Verify deletion via client
         todos = await nc_client.calendar.list_todos(calendar_name)
@@ -156,7 +156,7 @@ async def test_mcp_list_todos_with_filters(
             "nc_calendar_list_todos",
             {"calendar_name": calendar_name, "status": "NEEDS-ACTION"},
         )
-        assert result.isError is False
+        assert result.is_error is False
 
         data = json.loads(result.content[0].text)
         needs_action_todos = [t for t in data["todos"] if t["uid"] in created_uids]
@@ -168,7 +168,7 @@ async def test_mcp_list_todos_with_filters(
             "nc_calendar_list_todos",
             {"calendar_name": calendar_name, "min_priority": 1},
         )
-        assert result.isError is False
+        assert result.is_error is False
         data = json.loads(result.content[0].text)
         high_priority_todos = [t for t in data["todos"] if t["uid"] in created_uids]
         assert len(high_priority_todos) >= 1  # At least the priority 1 todo
@@ -179,7 +179,7 @@ async def test_mcp_list_todos_with_filters(
             "nc_calendar_list_todos",
             {"calendar_name": calendar_name, "categories": "work"},
         )
-        assert result.isError is False
+        assert result.is_error is False
         data = json.loads(result.content[0].text)
         work_todos = [t for t in data["todos"] if t["uid"] in created_uids]
         assert len(work_todos) >= 2  # Two todos with "work" category
@@ -190,7 +190,7 @@ async def test_mcp_list_todos_with_filters(
             "nc_calendar_list_todos",
             {"calendar_name": calendar_name, "summary_contains": "Priority"},
         )
-        assert result.isError is False
+        assert result.is_error is False
         data = json.loads(result.content[0].text)
         priority_todos = [t for t in data["todos"] if t["uid"] in created_uids]
         assert len(priority_todos) == 2  # Two have "Priority" in summary (High, Low)
@@ -251,7 +251,7 @@ async def test_mcp_search_todos_across_calendars(
             "nc_calendar_search_todos",
             {},
         )
-        assert search_result.isError is False
+        assert search_result.is_error is False
 
         data = json.loads(search_result.content[0].text)
         assert "todos" in data
@@ -260,6 +260,18 @@ async def test_mcp_search_todos_across_calendars(
         found_uids = {t["uid"] for t in data["todos"]}
         assert result1["uid"] in found_uids
         assert result2["uid"] in found_uids
+        # Every calendar was readable, so nothing was silently skipped
+        assert data["errors"] == []
+
+        # A percent-encoded calendar name (as it appears in hrefs) resolves to
+        # the same calendar instead of being encoded a second time.
+        encoded_name = "".join(f"%{b:02X}" for b in cal1_name.encode())
+        encoded_result = await nc_mcp_client.call_tool(
+            "nc_calendar_list_todos", {"calendar_name": encoded_name}
+        )
+        assert encoded_result.is_error is False
+        encoded_data = json.loads(encoded_result.content[0].text)
+        assert result1["uid"] in {t["uid"] for t in encoded_data["todos"]}
 
         # Verify calendar_name is included
         our_todos = [
@@ -275,7 +287,7 @@ async def test_mcp_search_todos_across_calendars(
             "nc_calendar_search_todos",
             {"status": "IN-PROCESS"},
         )
-        assert search_result.isError is False
+        assert search_result.is_error is False
         data = json.loads(search_result.content[0].text)
         in_process_todos = [
             t for t in data["todos"] if t["uid"] in [uid for _, uid in created_uids]
@@ -320,7 +332,7 @@ async def test_mcp_todo_status_transitions(
                 "percent_complete": 25,
             },
         )
-        assert update_result.isError is False
+        assert update_result.is_error is False
 
         todos = await nc_client.calendar.list_todos(calendar_name)
         todo = next(t for t in todos if t["uid"] == todo_uid)
@@ -340,7 +352,7 @@ async def test_mcp_todo_status_transitions(
                 "completed": completed_time,
             },
         )
-        assert update_result.isError is False
+        assert update_result.is_error is False
 
         todos = await nc_client.calendar.list_todos(calendar_name)
         todo = next(t for t in todos if t["uid"] == todo_uid)
@@ -384,7 +396,7 @@ async def test_mcp_todo_with_dates(
                 "due": due_date,
             },
         )
-        assert create_result.isError is False
+        assert create_result.is_error is False
 
         result_data = json.loads(create_result.content[0].text)
         todo_uid = result_data["uid"]
@@ -426,7 +438,7 @@ async def test_mcp_todo_categories(
                 "categories": "work,meeting,important,quarterly",
             },
         )
-        assert create_result.isError is False
+        assert create_result.is_error is False
 
         result_data = json.loads(create_result.content[0].text)
         todo_uid = result_data["uid"]
@@ -451,7 +463,7 @@ async def test_mcp_todo_categories(
                 "categories": "updated,new-category",
             },
         )
-        assert update_result.isError is False
+        assert update_result.is_error is False
 
         # Verify updated categories
         todos = await nc_client.calendar.list_todos(calendar_name)
@@ -511,7 +523,7 @@ async def test_mcp_todo_href_mismatch(
             "nc_calendar_list_todos",
             {"calendar_name": calendar_name},
         )
-        assert list_result.isError is False
+        assert list_result.is_error is False
 
         list_data = json.loads(list_result.content[0].text)
         our_todo = next((t for t in list_data["todos"] if t["uid"] == todo_uid), None)
@@ -529,7 +541,7 @@ async def test_mcp_todo_href_mismatch(
             "nc_calendar_delete_todo",
             {"calendar_name": calendar_name, "todo_uid": todo_uid},
         )
-        assert delete_result.isError is False
+        assert delete_result.is_error is False
 
         # Verify it's really gone
         todos = await nc_client.calendar.list_todos(calendar_name)
@@ -567,14 +579,14 @@ async def test_mcp_complete_todo_sets_all_three_properties(
             "percent_complete": 25,
         },
     )
-    assert create_result.isError is False
+    assert create_result.is_error is False
     todo_uid = json.loads(create_result.content[0].text)["uid"]
 
     complete_result = await nc_mcp_client.call_tool(
         "nc_calendar_complete_todo",
         {"calendar_name": calendar_name, "todo_uid": todo_uid},
     )
-    assert complete_result.isError is False
+    assert complete_result.is_error is False
     payload = json.loads(complete_result.content[0].text)
     assert payload["success"] is True
     assert payload["status"] == "COMPLETED"
@@ -599,7 +611,7 @@ async def test_mcp_complete_todo_accepts_explicit_timestamp(
         "nc_calendar_create_todo",
         {"calendar_name": calendar_name, "summary": f"Backdated {unique}"},
     )
-    assert create_result.isError is False
+    assert create_result.is_error is False
     todo_uid = json.loads(create_result.content[0].text)["uid"]
 
     complete_result = await nc_mcp_client.call_tool(
@@ -610,8 +622,85 @@ async def test_mcp_complete_todo_accepts_explicit_timestamp(
             "completed": "2026-01-01T09:00:00+00:00",
         },
     )
-    assert complete_result.isError is False
+    assert complete_result.is_error is False
     assert (
         json.loads(complete_result.content[0].text)["completed"]
         == "2026-01-01T09:00:00+00:00"
     )
+
+
+async def test_stale_etag_refuses_the_write_end_to_end(
+    nc_mcp_client: ClientSession, nc_client: NextcloudClient, temporary_calendar: str
+):
+    """A contended read-modify-write cycle must lose, not silently overwrite.
+
+    The unit tests pin the tool's plumbing against a mocked client; only this
+    exercises the part that is really in question -- that Nextcloud's own
+    If-Match evaluation refuses the second write. A mock can be made to raise
+    412 whether or not the header ever reaches Sabre.
+
+    The second update stands in for a concurrent client: it is a real write
+    that moves the ETag on, after which the first caller's copy is stale
+    exactly as it would be in a race.
+    """
+    calendar_name = temporary_calendar
+    todo_uid = None
+
+    try:
+        create_result = await nc_mcp_client.call_tool(
+            "nc_calendar_create_todo",
+            {"calendar_name": calendar_name, "summary": "ETag contention"},
+        )
+        assert create_result.is_error is False
+        todo_uid = json.loads(create_result.content[0].text)["uid"]
+
+        # Read the ETag the way a caller would.
+        listed = await nc_mcp_client.call_tool(
+            "nc_calendar_list_todos", {"calendar_name": calendar_name}
+        )
+        # ``todos``, not ``results``: ListTodosResponse names its list field
+        # after the resource. Several other list responses in this codebase do
+        # use ``results``, which is exactly why this is worth pinning in a
+        # comment rather than rediscovering.
+        todo = next(
+            t
+            for t in json.loads(listed.content[0].text)["todos"]
+            if t["uid"] == todo_uid
+        )
+        first_etag = todo["etag"]
+        assert first_etag, "list_todos returned no ETag to guard with"
+
+        # Matching ETag: accepted, and hands back the next one.
+        accepted = await nc_mcp_client.call_tool(
+            "nc_calendar_update_todo",
+            {
+                "calendar_name": calendar_name,
+                "todo_uid": todo_uid,
+                "summary": "First writer wins",
+                "etag": first_etag,
+            },
+        )
+        assert accepted.is_error is False, accepted.content[0].text
+        second_etag = json.loads(accepted.content[0].text)["etag"]
+        assert second_etag and second_etag != first_etag
+
+        # The original ETag is now stale: the write must be refused, readably.
+        refused = await nc_mcp_client.call_tool(
+            "nc_calendar_update_todo",
+            {
+                "calendar_name": calendar_name,
+                "todo_uid": todo_uid,
+                "summary": "Second writer must not clobber",
+                "etag": first_etag,
+            },
+        )
+        assert refused.is_error is True
+        assert "nc_calendar_list_todos" in refused.content[0].text
+
+        # ...and the refusal really did leave the stored copy alone.
+        todos = await nc_client.calendar.list_todos(calendar_name)
+        stored = next(t for t in todos if t["uid"] == todo_uid)
+        assert stored["summary"] == "First writer wins"
+    finally:
+        if todo_uid:
+            await nc_client.calendar.delete_todo(calendar_name, todo_uid)

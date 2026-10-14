@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 from httpx import HTTPStatusError, RequestError
 
 from nextcloud_mcp_server.client.base import BaseNextcloudClient
+from nextcloud_mcp_server.client.ocs import OCS_REQUEST_HEADERS
 from nextcloud_mcp_server.models.deck import (
     DeckACL,
     DeckAttachment,
@@ -54,10 +55,24 @@ class DeckClient(BaseNextcloudClient):
 
     app_name = "deck"
 
+    # Own copy -- see the note in GroupsClient. Used by the /ocs/v2.php
+    # endpoints below (config, comments, sessions), NOT by the Deck REST API;
+    # see _get_deck_headers for why that one differs.
+    _OCS_HEADERS: dict[str, str] = dict(OCS_REQUEST_HEADERS)
+
     def _get_deck_headers(
         self, additional_headers: Optional[Dict[str, str]] = None
     ) -> Dict[str, str]:
-        """Get standard headers required for Deck API calls."""
+        """Get standard headers required for Deck's own REST API.
+
+        Deliberately NOT ``_OCS_HEADERS``. These calls go to
+        ``/index.php/apps/deck/api/v1.0/...`` -- Deck's app REST API, not an
+        ``/ocs/v2.php`` route -- and they send ``Content-Type`` where the OCS
+        constant sends ``Accept``. That difference is left alone on purpose:
+        the endpoints work as-is, and swapping the header would be a
+        behaviour change riding along in a de-duplication pass. If it is ever
+        revisited, it is a change to Deck's REST calls only.
+        """
         headers = {"OCS-APIRequest": "true", "Content-Type": "application/json"}
         if additional_headers:
             headers.update(additional_headers)
@@ -271,9 +286,13 @@ class DeckClient(BaseNextcloudClient):
     # Cards
     async def get_card(self, board_id: int, stack_id: int, card_id: int) -> DeckCard:
         headers = self._get_deck_headers()
+        # v1.1 (Deck >= 1.3.0), not v1.0, for the sake of ``attachments``: on
+        # v1.0 CardService::find strips every attachment that is not a legacy
+        # ``deck_file``, so a card whose files were attached from the Files app
+        # comes back with attachmentCount > 0 and an empty attachments array.
         response = await self._make_request(
             "GET",
-            f"/apps/deck/api/v1.0/boards/{board_id}/stacks/{stack_id}/cards/{card_id}",
+            f"/apps/deck/api/v1.1/boards/{board_id}/stacks/{stack_id}/cards/{card_id}",
             headers=headers,
         )
         return DeckCard(**response.json())
@@ -674,19 +693,30 @@ class DeckClient(BaseNextcloudClient):
     async def get_attachments(
         self, board_id: int, stack_id: int, card_id: int
     ) -> List[DeckAttachment]:
+        # v1.1 for the same reason as get_card: v1.0 returns only deck_file.
         response = await self._make_request(
             "GET",
-            f"/apps/deck/api/v1.0/boards/{board_id}/stacks/{stack_id}/cards/{card_id}/attachments",
+            f"/apps/deck/api/v1.1/boards/{board_id}/stacks/{stack_id}/cards/{card_id}/attachments",
         )
         return [DeckAttachment(**attachment) for attachment in response.json()]
 
     async def get_attachment_file(
-        self, board_id: int, stack_id: int, card_id: int, attachment_id: int
+        self,
+        board_id: int,
+        stack_id: int,
+        card_id: int,
+        attachment_id: int,
+        file_type: str = "deck_file",
     ) -> Any:
+        # Every route that addresses one attachment by id resolves that id
+        # against ``type`` (server-side default deck_file), so a Files-share
+        # attachment is only found with type=file. Applies equally to
+        # update/delete/restore below.
         # This endpoint returns the raw file, so we return the raw response content
         response = await self._make_request(
             "GET",
             f"/apps/deck/api/v1.0/boards/{board_id}/stacks/{stack_id}/cards/{card_id}/attachments/{attachment_id}",
+            params={"type": file_type},
         )
         return response.content
 
@@ -731,24 +761,37 @@ class DeckClient(BaseNextcloudClient):
         return DeckAttachment(**response.json())
 
     async def delete_attachment(
-        self, board_id: int, stack_id: int, card_id: int, attachment_id: int
+        self,
+        board_id: int,
+        stack_id: int,
+        card_id: int,
+        attachment_id: int,
+        file_type: str = "deck_file",
     ) -> None:
+        # See get_attachment_file on why ``type`` has to be sent.
         await self._make_request(
             "DELETE",
             f"/apps/deck/api/v1.0/boards/{board_id}/stacks/{stack_id}/cards/{card_id}/attachments/{attachment_id}",
+            params={"type": file_type},
         )
 
     async def restore_attachment(
-        self, board_id: int, stack_id: int, card_id: int, attachment_id: int
+        self,
+        board_id: int,
+        stack_id: int,
+        card_id: int,
+        attachment_id: int,
+        file_type: str = "deck_file",
     ) -> None:
         await self._make_request(
             "PUT",
             f"/apps/deck/api/v1.0/boards/{board_id}/stacks/{stack_id}/cards/{card_id}/attachments/{attachment_id}/restore",
+            params={"type": file_type},
         )
 
     # OCS API Endpoints (Config, Comments, Sessions)
     async def get_config(self) -> DeckConfig:
-        headers = {"OCS-APIRequest": "true", "Accept": "application/json"}
+        headers = self._OCS_HEADERS
         response = await self._make_request(
             "GET", "/ocs/v2.php/apps/deck/api/v1.0/config", headers=headers
         )
@@ -765,7 +808,7 @@ class DeckClient(BaseNextcloudClient):
             "POST",
             path,
             json=json_data,
-            headers={"OCS-APIRequest": "true", "Accept": "application/json"},
+            headers=self._OCS_HEADERS,
         )
         return response.json()["ocs"]["data"]
 
@@ -777,7 +820,7 @@ class DeckClient(BaseNextcloudClient):
             "GET",
             f"/ocs/v2.php/apps/deck/api/v1.0/cards/{card_id}/comments",
             params=params,
-            headers={"OCS-APIRequest": "true", "Accept": "application/json"},
+            headers=self._OCS_HEADERS,
         )
         return [DeckComment(**comment) for comment in response.json()["ocs"]["data"]]
 
@@ -791,7 +834,7 @@ class DeckClient(BaseNextcloudClient):
             "POST",
             f"/ocs/v2.php/apps/deck/api/v1.0/cards/{card_id}/comments",
             json=json_data,
-            headers={"OCS-APIRequest": "true", "Accept": "application/json"},
+            headers=self._OCS_HEADERS,
         )
         return DeckComment(**response.json()["ocs"]["data"])
 
@@ -803,7 +846,7 @@ class DeckClient(BaseNextcloudClient):
             "PUT",
             f"/ocs/v2.php/apps/deck/api/v1.0/cards/{card_id}/comments/{comment_id}",
             json=json_data,
-            headers={"OCS-APIRequest": "true", "Accept": "application/json"},
+            headers=self._OCS_HEADERS,
         )
         return DeckComment(**response.json()["ocs"]["data"])
 
@@ -811,7 +854,7 @@ class DeckClient(BaseNextcloudClient):
         await self._make_request(
             "DELETE",
             f"/ocs/v2.php/apps/deck/api/v1.0/cards/{card_id}/comments/{comment_id}",
-            headers={"OCS-APIRequest": "true", "Accept": "application/json"},
+            headers=self._OCS_HEADERS,
         )
 
     async def create_session(self, board_id: int) -> DeckSession:
@@ -820,7 +863,7 @@ class DeckClient(BaseNextcloudClient):
             "PUT",
             "/ocs/v2.php/apps/deck/api/v1.0/session/create",
             json=json_data,
-            headers={"OCS-APIRequest": "true", "Accept": "application/json"},
+            headers=self._OCS_HEADERS,
         )
         return DeckSession(**response.json()["ocs"]["data"])
 
@@ -830,7 +873,7 @@ class DeckClient(BaseNextcloudClient):
             "POST",
             "/ocs/v2.php/apps/deck/api/v1.0/session/sync",
             json=json_data,
-            headers={"OCS-APIRequest": "true", "Accept": "application/json"},
+            headers=self._OCS_HEADERS,
         )
 
     async def close_session(self, board_id: int, token: str) -> None:
@@ -839,5 +882,5 @@ class DeckClient(BaseNextcloudClient):
             "POST",
             "/ocs/v2.php/apps/deck/api/v1.0/session/close",
             json=json_data,
-            headers={"OCS-APIRequest": "true", "Accept": "application/json"},
+            headers=self._OCS_HEADERS,
         )

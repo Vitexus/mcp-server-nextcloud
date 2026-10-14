@@ -101,6 +101,15 @@ class Calendar(BaseModel):
         None,
         description="Source URL of an external/subscribed read-only calendar",
     )
+    transparent: bool = Field(
+        default=False,
+        description=(
+            "Whether the calendar is transparent for free/busy purposes "
+            "(CalDAV schedule-calendar-transp, RFC 4791 5.2.9). Nextcloud "
+            "surfaces this as 'never show me as busy'. Events in such a "
+            "calendar should be ignored when computing availability."
+        ),
+    )
 
 
 class CalendarEventSummary(BaseModel):
@@ -136,6 +145,14 @@ class CalendarEventSummary(BaseModel):
     location: Optional[str] = Field(None, description="Event location")
     description: Optional[str] = Field(None, description="Event description")
     categories: List[str] = Field(default_factory=list, description="Event categories")
+    transp: Optional[str] = Field(
+        None,
+        description=(
+            "Free/busy transparency of this event (RFC 5545 3.8.2.7 TRANSP): "
+            "'OPAQUE' consumes time, 'TRANSPARENT' does not. Nextcloud shows "
+            "this as 'Busy'/'Free' on the event."
+        ),
+    )
     status: Optional[str] = Field(
         None, description="Event status (CONFIRMED, TENTATIVE, CANCELLED)"
     )
@@ -217,6 +234,13 @@ class DeleteEventResponse(StatusResponse):
     )
 
 
+class CalendarReadError(BaseModel):
+    """A calendar skipped by a cross-calendar read because it failed to load."""
+
+    calendar_name: str = Field(description="Calendar that could not be read")
+    error: str = Field(description="Why it could not be read")
+
+
 class ListEventsResponse(BaseResponse):
     """Response model for listing events."""
 
@@ -227,6 +251,10 @@ class ListEventsResponse(BaseResponse):
     start_date: Optional[str] = Field(None, description="Start date filter applied")
     end_date: Optional[str] = Field(None, description="End date filter applied")
     total_found: int = Field(description="Total number of events found")
+    errors: List[CalendarReadError] = Field(
+        default_factory=list,
+        description="Calendars that could not be read and are missing from events",
+    )
 
 
 class ListCalendarsResponse(BaseResponse):
@@ -296,6 +324,10 @@ class UpcomingEventsResponse(BaseResponse):
     days_ahead: int = Field(description="Number of days ahead searched")
     calendar_name: Optional[str] = Field(
         None, description="Calendar name (if filtered to one calendar)"
+    )
+    errors: List[CalendarReadError] = Field(
+        default_factory=list,
+        description="Calendars that could not be read and are missing from events",
     )
 
 
@@ -409,6 +441,10 @@ class ListTodosResponse(BaseResponse):
         None, description="Calendar name (if filtered to one calendar)"
     )
     total_count: int = Field(description="Total number of todos found")
+    errors: List[CalendarReadError] = Field(
+        default_factory=list,
+        description="Calendars that could not be read and are missing from todos",
+    )
 
 
 class CreateTodoResponse(BaseResponse):
@@ -421,10 +457,24 @@ class CreateTodoResponse(BaseResponse):
 
 
 class UpdateTodoResponse(BaseResponse):
-    """Response model for todo updates."""
+    """Response model for todo updates.
 
-    todo: Todo = Field(description="The updated todo")
+    Carries identifiers and the post-write ETag rather than the updated
+    ``Todo``: the CalDAV write returns exactly this much, and rebuilding a full
+    todo would cost an extra read on every update. ``etag`` is the value to
+    pass back into the next update to keep a read-modify-write cycle guarded.
+    """
+
+    uid: str = Field(description="UID of the updated todo")
     calendar_name: str = Field(description="Name of the calendar the todo belongs to")
+    href: str = Field(default="", description="CalDAV href of the todo")
+    etag: str = Field(
+        default="",
+        description=(
+            "ETag after the write. Pass it as `etag` on the next update to "
+            "detect a concurrent change; empty if the server sent none."
+        ),
+    )
 
 
 class CompleteTodoResponse(BaseResponse):
@@ -440,6 +490,13 @@ class CompleteTodoResponse(BaseResponse):
     )
     completed: str = Field(description="ISO-8601 COMPLETED timestamp that was written")
     href: str = Field(default="", description="CalDAV href of the todo")
+    etag: str = Field(
+        default="",
+        description=(
+            "ETag after the write. Pass it as `etag` on the next update to "
+            "detect a concurrent change; empty if the server sent none."
+        ),
+    )
 
 
 class DeleteTodoResponse(StatusResponse):

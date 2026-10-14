@@ -87,6 +87,9 @@ _DEFAULTS: dict[str, Any] = {
     "mcp_server_client_secret": None,
     "allowed_mcp_clients": "",
     "allowed_mgmt_client": "",
+    # Hosts whose Client ID Metadata Documents the AS proxy trusts (GH #1470).
+    # Empty = CIMD disabled; "*" = any publicly routable host. See auth/cimd.py.
+    "cimd_allowed_hosts": "",
     "enable_dcr": False,
     # Container-runtime / webhook self-URL overrides (local-dev docker-compose).
     "docker_container": False,
@@ -169,6 +172,10 @@ _DEFAULTS: dict[str, Any] = {
     # embedding cost) into the SAME collection as hybrid files; ``vector-index``
     # wins if a file carries both. Set empty to disable the second tag entirely.
     "vector_sync_keyword_tag": "keyword-index",
+    # Which MIME types tagged-file discovery will enqueue. None (unset) means
+    # every type a registered processor can read; a comma-separated list
+    # narrows it, and an empty string indexes no files.
+    "vector_sync_indexable_mime_types": None,
     # Mail tag (an IMAP keyword) restricting which messages are indexed. Empty
     # (the default) indexes every message in every mailbox, which is the
     # behaviour before this setting existed. Set it to a tag display name and
@@ -303,6 +310,26 @@ _DEFAULTS: dict[str, Any] = {
     # else it serves, is its business. Raise it if yours has headroom — a CPU
     # cross-encoder almost certainly does not.
     "search_rerank_max_concurrency": 1,
+    # --- SAR export redaction (ADR-040) -------------------------------------
+    # Names are detected by the embedding gateway's ``POST /v1/ner``, so SAR
+    # export is available only with EMBEDDING_GATEWAY_URL set.
+    # NER model, addressed the gateway way (``<provider>/<model>``).
+    # Subject access request cases and redacted export (ADR-040). Off by
+    # default: a deployment opts in, since only some need it. Also requires
+    # vector sync and EMBEDDING_GATEWAY_URL (for name detection).
+    "sar_enabled": False,
+    "ner_model": "local/urchade/gliner_multi_pii-v1",
+    # Per-request budget. Export runs in the background, so this only needs to
+    # cover one batch on the slowest backend (CPU GLiNER: ~570 chars/s).
+    "ner_timeout_seconds": 120.0,
+    # Texts (of up to 2,000 chars) per /v1/ner request. Small for CPU GLiNER,
+    # which must finish a batch inside the gateway's own upstream timeout; raise
+    # it (e.g. 32) on a GPU backend.
+    "ner_batch_size": 8,
+    # Minimum model confidence for a span to count as a person. Lower raises
+    # recall at the cost of over-redaction, which is the safe direction for a
+    # disclosure; 0.5 is GLiNER's customary operating point.
+    "ner_threshold": 0.5,
     # Chunking config generation. Bump whenever chunker behaviour changes (size,
     # overlap, page-aware, page-pack, split strategy) so the pricing model's
     # density reference can't silently go stale. Pinned in stripe-catalog.tf.
@@ -465,6 +492,40 @@ _DEFAULTS: dict[str, Any] = {
     # VLM preset name sent when docling_pipeline == "vlm". None -> docling-serve
     # picks its own DOCLING_SERVE_DEFAULT_VLM_PRESET. Preset names are server-defined.
     "docling_vlm_preset": None,
+    # Caption raster pictures embedded in .pptx/.docx/.xlsx via the same
+    # docling-serve instance (ADR-037). Explicit opt-in beyond a bare
+    # DOCLING_API_URL, like DOCUMENT_OCR_PROVIDER=docling needs its own
+    # selection: a deployment that only wants docling for scanned-PDF OCR
+    # shouldn't start captioning every picture in every document for free. The
+    # native readers have no rendering engine, so this only reaches actual
+    # pictures -- native vector drawings (SmartArt, shapes) are unaffected.
+    "office_caption_images": False,
+    # Cap on pictures captioned per file (one docling-serve round trip each).
+    # nc_webdav_read_file blocks synchronously for the whole parse, so this
+    # bounds the worst case rather than leaving it to the file's picture count.
+    "office_caption_max_images": 8,
+    # Per-picture docling-serve request timeout (seconds). Deliberately short
+    # and independent of DOCLING_TIMEOUT/DOCUMENT_OCR_TIMEOUT_SECONDS (other
+    # touchpoints, other latency profiles): a caption is meant to be a quick
+    # per-picture round trip repeated up to OFFICE_CAPTION_MAX_IMAGES times, not
+    # a single long convert. Raise it if DOCLING_PIPELINE=vlm makes captions
+    # time out (VLM is far slower than the standard pipeline -- see ADR-032).
+    "office_caption_timeout_seconds": 15.0,
+    # Collabora Online (coolwsd) base URL for converting legacy .doc/.xls/.ppt
+    # and ODF .odt/.ods/.odp to OOXML, which the native readers then parse
+    # (ADR-039). Unset = those types are not claimed. coolwsd only answers
+    # convert-to for clients in its net.post_allow list (private ranges by
+    # default).
+    "collabora_url": None,
+    # Per-file convert-to request timeout (seconds). A typical document
+    # converts in well under a second; the headroom is for large workbooks.
+    "collabora_timeout_seconds": 60.0,
+    # Deprecated PPTX_CAPTION_* spellings (0.193.0, pptx-only) of the three keys
+    # above; see _apply_legacy_caption_settings. Declared so dynaconf reads
+    # them at all, with the same defaults so their validators still apply.
+    "pptx_caption_images": False,
+    "pptx_caption_max_images": 8,
+    "pptx_caption_timeout_seconds": 15.0,
     # Tag-based file exclusion (issue #710): comma-separated list of
     # Nextcloud system tag names. Files/folders carrying any of these tags
     # are hidden from WebDAV MCP tools. Empty = feature off.
@@ -633,6 +694,11 @@ _dynaconf = Dynaconf(
         Validator("OIDC_DISCOVERY_MAX_ATTEMPTS", gte=1),
         Validator("OIDC_DISCOVERY_BACKOFF_BASE", gte=0),
         Validator("OIDC_DISCOVERY_BACKOFF_MAX", gte=0),
+        Validator("OFFICE_CAPTION_MAX_IMAGES", gte=0),
+        Validator("OFFICE_CAPTION_TIMEOUT_SECONDS", gt=0),
+        Validator("COLLABORA_TIMEOUT_SECONDS", gt=0),
+        Validator("PPTX_CAPTION_MAX_IMAGES", gte=0),
+        Validator("PPTX_CAPTION_TIMEOUT_SECONDS", gt=0),
         Validator("QDRANT_INIT_MAX_ATTEMPTS", gte=1),
         Validator("QDRANT_INIT_BACKOFF_BASE", gte=0),
         Validator("QDRANT_INIT_BACKOFF_MAX", gte=0),
@@ -1221,6 +1287,29 @@ class Settings:
     # Set empty to disable the second tag entirely.
     vector_sync_keyword_tag: str = "keyword-index"
 
+    # Comma-separated MIME types that tagged-file discovery enqueues. Unset
+    # (the default) means every type an enabled processor can read, so enabling
+    # a processor (e.g. Collabora for ODF) is what opts its types in. Set it to
+    # narrow that; set it empty to index no files at all.
+    vector_sync_indexable_mime_types: str | None = None
+
+    @property
+    def indexable_mime_types(self) -> tuple[str, ...]:
+        """The MIME types discovery enqueues, sorted, blanks dropped."""
+        if self.vector_sync_indexable_mime_types is None:
+            # Imported here: the processor package registers its processors on
+            # import, which is kept off the startup path (#877).
+            from nextcloud_mcp_server.document_processors import (  # noqa: PLC0415
+                get_registry,
+            )
+
+            return tuple(sorted(get_registry().supported_mime_types()))
+        return tuple(
+            t.strip()
+            for t in self.vector_sync_indexable_mime_types.split(",")
+            if t.strip()
+        )
+
     # Mail tag (an IMAP keyword) restricting which messages are indexed — the
     # mail analogue of ``vector_sync_tag``. Empty (default) indexes every
     # message in every mailbox. Set to a tag display name and the scanner
@@ -1322,6 +1411,12 @@ class Settings:
     search_rerank_pool_size: int = 200
     search_rerank_timeout_seconds: float = 30.0
     search_rerank_max_concurrency: int = 1
+    # SAR export redaction (ADR-040; see _DEFAULTS for the semantics).
+    sar_enabled: bool = False
+    ner_model: str = "local/urchade/gliner_multi_pii-v1"
+    ner_timeout_seconds: float = 120.0
+    ner_batch_size: int = 8
+    ner_threshold: float = 0.5
     # Greedy page-packing (Deck #636). When True, the page-aware chunker merges
     # consecutive sub-budget pages into one chunk (page-range citation via
     # page_number/page_end) instead of one-chunk-per-page — the density fix for
@@ -1480,6 +1575,17 @@ class Settings:
     docling_ocr_lang: str = "en,de"
     docling_pipeline: str = "standard"
     docling_vlm_preset: str | None = None
+
+    # OOXML picture captioning, a second touchpoint on the same docling-serve
+    # instance (ADR-037). See _DEFAULTS above for the reasoning.
+    office_caption_images: bool = False
+    office_caption_max_images: int = 8
+    office_caption_timeout_seconds: float = 15.0
+
+    # Collabora Online conversion service for legacy/ODF office formats
+    # (ADR-039). See _DEFAULTS above.
+    collabora_url: str | None = None
+    collabora_timeout_seconds: float = 60.0
 
     # Observability settings
     metrics_enabled: bool = True
@@ -1729,6 +1835,16 @@ class Settings:
                 "of a Cohere-protocol rerank endpoint — Infinity, vLLM, Cohere) "
                 "or EMBEDDING_GATEWAY_URL"
             )
+        # SAR cases search and read documents from the index and detect names
+        # through the gateway. Opting in without either would advertise nothing
+        # and look like the feature is broken: fail at startup instead.
+        if self.sar_enabled and not (
+            self.vector_sync_enabled and self.embedding_gateway_url
+        ):
+            raise ValueError(
+                "SAR_ENABLED requires semantic search (ENABLE_SEMANTIC_SEARCH) and "
+                "EMBEDDING_GATEWAY_URL (names are detected through its /v1/ner)"
+            )
         # The default model id is namespaced for the gateway's routing layer. A
         # direct endpoint has no such layer and will 404/422 on `local/...`,
         # which degrades to retrieval order with `reranked: false` — i.e. it
@@ -1748,6 +1864,21 @@ class Settings:
                     f"{_prefix}/",
                     _bare,
                 )
+        self.ner_threshold = float(self.ner_threshold)
+        if not 0.0 < self.ner_threshold <= 1.0:
+            raise ValueError(
+                f"NER_THRESHOLD must be in (0, 1]; got {self.ner_threshold!r}"
+            )
+        self.ner_batch_size = int(self.ner_batch_size)
+        if self.ner_batch_size < 1:
+            raise ValueError(f"NER_BATCH_SIZE must be >= 1; got {self.ner_batch_size}")
+        # 0 would give httpx no time budget: every NER call would time out at
+        # request time instead of failing here with a clear message.
+        self.ner_timeout_seconds = float(self.ner_timeout_seconds)
+        if self.ner_timeout_seconds <= 0:
+            raise ValueError(
+                f"NER_TIMEOUT_SECONDS must be > 0; got {self.ner_timeout_seconds}"
+            )
         # Optional interactive read-parse cap (nc_webdav_read_file). Unset / empty =
         # disabled; when set it must be a positive number of seconds. An empty string
         # (a bare `DOCUMENT_READ_TIMEOUT_SECONDS=` from a compose passthrough) is
@@ -2087,6 +2218,39 @@ def _get_semantic_search_enabled() -> bool:
     return new_value or old_value
 
 
+def _apply_legacy_caption_settings(kwargs: dict) -> None:
+    """Honor the deprecated ``PPTX_CAPTION_*`` names for ``OFFICE_CAPTION_*``.
+
+    Both are declared with the same default, so "set" means "differs from the
+    default": a legacy value wins only where the new key was left at its
+    default. Deprecated in the release that generalized captioning beyond
+    .pptx; removal will be a ``BREAKING CHANGE``.
+    """
+    for suffix in ("images", "max_images", "timeout_seconds"):
+        new_field = f"office_caption_{suffix}"
+        legacy = _dynaconf.get(f"PPTX_CAPTION_{suffix.upper()}")
+        default = _DEFAULTS[new_field]
+        if legacy == default:
+            continue
+        name = suffix.upper()
+        if kwargs.get(new_field, default) != default:
+            logger.warning(
+                "Both OFFICE_CAPTION_%s and PPTX_CAPTION_%s are set. Using "
+                "OFFICE_CAPTION_%s; PPTX_CAPTION_%s is deprecated.",
+                name,
+                name,
+                name,
+                name,
+            )
+            continue
+        logger.warning(
+            "PPTX_CAPTION_%s is deprecated; use OFFICE_CAPTION_%s instead.",
+            name,
+            name,
+        )
+        kwargs[new_field] = legacy
+
+
 def _is_multi_user_mode() -> bool:
     """Detect if this is a multi-user deployment mode.
 
@@ -2300,6 +2464,7 @@ def _build_settings() -> Settings:
     # Smart dependency overrides (always set, regardless of dynaconf)
     kwargs["vector_sync_enabled"] = enable_semantic_search
     kwargs["enable_offline_access"] = enable_background_operations
+    _apply_legacy_caption_settings(kwargs)
 
     return Settings(**kwargs)
 

@@ -306,6 +306,8 @@ The probe reports each dependency under `checks` (`ok` / `embedded` / `pending` 
 
 The MCP server includes semantic search capabilities powered by vector embeddings. This feature requires a vector database (Qdrant) and an embedding service.
 
+> **Install the `semantic` extra.** A PyPI install needs `pip install 'nextcloud-mcp-server[semantic]'` (the Docker image already includes it). With `ENABLE_SEMANTIC_SEARCH=true` and the extra missing, the server refuses to start and names this command. See [Installation → Optional features](installation.md#optional-features-extras).
+
 ### Quick Start
 
 **Single-User Mode:**
@@ -383,6 +385,42 @@ Notes:
   cycle rather than falling back to indexing everything, and search keeps
   returning already-indexed mail unverified.
 - Max 128 characters (validated at startup — the Mail app rejects longer names).
+
+### Which file types get indexed — `VECTOR_SYNC_INDEXABLE_MIME_TYPES`
+
+By default, tagged-file discovery enqueues **every type an enabled processor can
+read**: PDF, `.docx`/`.xlsx`/`.pptx` (ADR-036/038), Outlook `.msg`, plain text,
+Markdown and CSV, plus legacy Office and ODF when Collabora is configured
+(`COLLABORA_URL`, ADR-039). Enabling a processor is what opts its types in; a
+tagged file of a type no processor reads is ignored. That includes the optional
+processors: configuring Unstructured, Tesseract, Docling or a custom HTTP
+processor also indexes the types they claim (images, EPUB, RTF, …) in tagged
+folders, with the OCR and embedding cost that brings. Set the variable below to
+keep them to the types you want.
+
+Plain text, Markdown and CSV files are picked up by the polling scanner only,
+not on the change webhook: editors such as Text save them on every few
+keystrokes.
+
+Set `VECTOR_SYNC_INDEXABLE_MIME_TYPES` to a comma-separated list to narrow that,
+for example to PDF only:
+
+```dotenv
+VECTOR_SYNC_INDEXABLE_MIME_TYPES=application/pdf
+```
+
+> **Upgrading changes what you pay to embed.** Previously the default was PDF and
+> `.docx`/`.xlsx`/`.pptx` only. On upgrade, `.msg`, `.txt`, `.md` and `.csv` files
+> (and ODF/legacy Office with Collabora) already under a `vector-index` or
+> `keyword-index` tag, including everything beneath a tagged folder, are indexed
+> on the next scan. Set the list above before upgrading to keep the old scope.
+>
+> Setting it **empty** does not mean "no filter" — it means *index nothing*, and
+> discovery logs a warning saying so.
+
+Reading `.doc`/`.docx` and legacy `.xls` needs LibreOffice in the image. Where
+it is absent those types are simply not claimed, and each discovered file logs
+one "no processor for type" failure rather than failing mid-parse.
 
 ### Per-document keyword vs hybrid indexing — `VECTOR_SYNC_KEYWORD_TAG`
 
@@ -725,7 +763,7 @@ shorter OCR ceiling:
 ```dotenv
 DOCUMENT_PARSE_TIMEOUT_SECONDS=120    # Wall-clock cap per isolated parse (default: 120)
 DOCUMENT_OCR_TIMEOUT_SECONDS=180      # OCR backend request timeout (default: 180)
-DOCUMENT_MAX_PDF_SIZE_MB=50           # Pre-parse size cap; 0 disables (default: 50)
+DOCUMENT_MAX_PDF_SIZE_MB=50           # Pre-parse size cap for EVERY indexed document, not only PDFs; 0 disables (default: 50)
 DOCUMENT_PARSE_PAGE_WINDOW=100        # Pages per extraction window; 0 disables (default: 100)
 DOCUMENT_PARSE_PROCESS_SLOTS=2        # Concurrent isolated parse subprocesses (default: 2)
 DOCUMENT_MARKDOWN_MAX_PAGES=150       # Structured-tier markdown page ceiling; 0 disables markdown (default: 150)
@@ -747,7 +785,13 @@ well beyond what the pod can survive. Keep
 `DOCUMENT_PARSE_PROCESS_SLOTS × DOCUMENT_PARSE_MEM_LIMIT_MB` within the pod's
 memory limit. The limiter is created once per worker, so a change needs a restart.
 
-A PDF larger than `DOCUMENT_MAX_PDF_SIZE_MB` fails fast with reason `oversize`
+**The name says PDF; the cap does not.** `DOCUMENT_MAX_PDF_SIZE_MB` guards every
+indexed document — `.docx`, `.doc`, `.xlsx`, `.xls` and `.msg` included — since
+discovery stopped being PDF-only. The setting keeps its original name so
+existing deployments are not silently re-tuned by a rename. If a large `.docx`
+is being rejected as `oversize`, this is the knob, despite the name.
+
+A document larger than `DOCUMENT_MAX_PDF_SIZE_MB` fails fast with reason `oversize`
 (exported on `astrolabe_document_parse_failed_total{reason="oversize"}`) instead
 of being handed to the tiers, where a 40+ MB scan would otherwise burn the full
 OCR timeout for zero recovered text.
@@ -926,8 +970,12 @@ own, so a PDF reaches it through the OCR tier and nowhere else:
   `force_processor="docling"`, which asked the caller to name an extraction
   engine it had no basis to choose.)
 
-Office formats (DOCX/PPTX/XLSX) deliberately stay with `unstructured` — docling
-is scoped to the image/scan/handwriting use case here. OCR language codes are
+Office formats never route through docling for their text — docling is scoped
+to the image/scan/handwriting use case here. `.pptx` has a native `python-pptx`
+reader (ADR-036), and `.docx`/`.xlsx` native `python-docx`/`openpyxl` readers
+(ADR-038); all three can optionally send the *pictures* they find to docling
+for captioning — see
+"Office picture captioning" below. OCR language codes are
 engine-dependent: the docling-serve default engine (EasyOCR) uses two-letter
 codes (`en,de`); a Tesseract-backed instance wants `eng,deu`. The synchronous
 convert endpoint has an observed ~2 min practical ceiling (from our testing, not a
@@ -973,6 +1021,66 @@ base64 **fast** instead of hanging until the client times out. Default is empty
 (e.g. 45–60s) if you want graceful fallback; leave it unset (and expect long calls)
 if you deliberately want interactive VLM with a tolerant client. It never affects
 the async ingest/worker path. See `docs/ADR-032-docling-vlm-pipeline.md`.
+
+#### Legacy and ODF office formats via Collabora Online (opt-in)
+
+`.doc`/`.xls`/`.ppt` and `.odt`/`.ods`/`.odp` have no pure-Python reader. Point
+the server at a Collabora Online (coolwsd) instance, for example the one serving
+Nextcloud Office, and these files are converted to OOXML by its stateless
+`convert-to` API and read by the native `.docx`/`.xlsx`/`.pptx` readers (ADR-039):
+
+```dotenv
+COLLABORA_URL=http://collabora:9980   # coolwsd base URL; unset = these types are not claimed
+COLLABORA_TIMEOUT_SECONDS=60          # per-file convert-to request timeout
+```
+
+coolwsd answers `convert-to` only for clients in its `net.post_allow` list. The
+default list covers loopback and the private ranges (compose networks, cluster
+pod CIDRs); a denied client gets HTTP 403. Check with
+`curl $COLLABORA_URL/hosting/capabilities`, which reports
+`"convert-to":{"available":true}` for an allowed client. For local development:
+`docker compose --profile collabora up -d collabora` and
+`COLLABORA_URL=http://collabora:9980`.
+
+Outlook `.msg` needs none of this: it is read in-process.
+
+#### Office picture captioning (opt-in)
+
+The native OOXML readers (`.pptx`, ADR-036; `.docx`/`.xlsx`, ADR-038) extract
+text/tables without docling. They can *additionally* send each raster picture
+they find to the same docling-serve instance for a short caption, added as
+`*Image: <caption>*` — under the slide for `.pptx`, right after the paragraph
+holding the picture for `.docx`, and in a trailing `## Images` section for
+`.xlsx`:
+
+```dotenv
+OFFICE_CAPTION_IMAGES=false          # explicit opt-in, on top of DOCLING_API_URL
+OFFICE_CAPTION_MAX_IMAGES=8          # cap on docling round trips per file
+OFFICE_CAPTION_TIMEOUT_SECONDS=15    # per-picture request timeout (independent of DOCLING_TIMEOUT)
+```
+
+These were `PPTX_CAPTION_*` in 0.193.0. The old names still apply, with a
+deprecation warning, wherever the new name is left at its default.
+
+Requires `DOCLING_API_URL` (does **not** require `ENABLE_DOCLING` — that flag
+only gates the images-auto-select processor on the `find_processor` path,
+a different touchpoint). `OFFICE_CAPTION_IMAGES` is its own explicit toggle
+rather than riding the bare URL, for the same reason `DOCUMENT_OCR_PROVIDER`
+needs its own selection: a deployment that only wants docling for scanned-PDF
+OCR shouldn't start captioning every picture in every document for free.
+
+Only *raster* picture shapes are captioned, and only above
+`MIN_CAPTION_PICTURE_PX` (80px on either native axis) — small pictures are
+treated as decorative (a logo, a bullet icon) and skipped. **Native vector
+diagrams (SmartArt, freeform/connector shapes) are not pictures in the OOXML
+sense and are not affected by this setting at all** — the readers have no
+rendering engine to turn them into pixels, so they still produce no text. The
+result's `parsing_metadata.pictures_found` / `.pictures_captioned`
+report what was found/described, surfaced as a `parse_notes` entry on
+`nc_webdav_read_file` whenever a document has pictures that were not (fully)
+captioned. `DOCLING_PIPELINE=vlm` also affects captions (better descriptions,
+much slower per picture — raise `OFFICE_CAPTION_TIMEOUT_SECONDS` accordingly).
+See `docs/ADR-037-pptx-picture-captioning.md`.
 
 #### OCR execution mode: synchronous vs batch (Deck #332)
 
@@ -1304,6 +1412,7 @@ equivalent.** Operators who need a runtime toggle should open an issue.
 | `ENABLE_SEMANTIC_SEARCH` | ⚠️ Optional | `false` | Enable semantic search with background indexing (replaces `VECTOR_SYNC_ENABLED`) |
 | `VECTOR_SYNC_TAG` | ⚠️ Optional | `vector-index` | Nextcloud tag marking files for **hybrid** (dense + BM25 sparse) indexing (ADR-031) |
 | `VECTOR_SYNC_KEYWORD_TAG` | ⚠️ Optional | `keyword-index` | Nextcloud tag marking files for **keyword-only** (BM25 sparse) indexing into the same collection; on by default, set empty to disable. Hybrid wins if a file carries both tags (ADR-031) |
+| `VECTOR_SYNC_INDEXABLE_MIME_TYPES` | ⚠️ Optional | *(unset)*: every type a registered processor reads | Comma-separated MIME types that tagged-file discovery will enqueue. Unset, it is every type an enabled processor can read (PDF, `.docx`/`.xlsx`/`.pptx`, `.msg`, plain text, Markdown, CSV, plus ODF and legacy Office with `COLLABORA_URL` and whatever an optional processor claims), so enabling a processor opts its types in. Set it to narrow that, e.g. `application/pdf` for PDF only; set it empty to index no files. See "Which file types get indexed" above. |
 | `QDRANT_URL` | ⚠️ Optional | - | Qdrant service URL (network mode) - mutually exclusive with `QDRANT_LOCATION` |
 | `QDRANT_LOCATION` | ⚠️ Optional | `:memory:` | Local Qdrant path (`:memory:` or `/path/to/data`) - mutually exclusive with `QDRANT_URL` |
 | `QDRANT_API_KEY` | ⚠️ Optional | - | Qdrant API key (network mode only) |
@@ -1312,7 +1421,7 @@ equivalent.** Operators who need a runtime toggle should open an issue.
 | `QDRANT_INIT_BACKOFF_BASE` | ⚠️ Optional | `1.0` | Base delay (seconds) for the first Qdrant-init retry; subsequent retries grow exponentially (`base * 2**n`) with full jitter. |
 | `QDRANT_INIT_BACKOFF_MAX` | ⚠️ Optional | `10.0` | Per-retry cap (seconds) for the Qdrant-init backoff. Size your k8s `startupProbe` accordingly (worst case ≈ `max_attempts × backoff_max` of waiting on a persistently-down Qdrant before startup finally fails). |
 | `VECTOR_SYNC_SCAN_INTERVAL` | ⚠️ Optional | `300` | Document scan interval (seconds) |
-| `VECTOR_SYNC_EMPTY_DISCOVERY_DELETE_THRESHOLD` | ⚠️ Optional | `3` | Fail-safe against a flaky/empty tag-discovery read. A scan deletes indexed points whose files a tag-discovery no longer returns; if a Nextcloud intermittently answers the systemtag `REPORT` with an empty result, that would wrongly purge (then re-index) the whole corpus each cycle. This is the number of **consecutive** scan cycles an index mode's discovery must return zero (while Qdrant still holds points for it) before deletions for that mode are believed — a transient empty deletes nothing; a sustained empty (a genuine mass-untag) still deletes once the streak is reached. Worst-case deletion latency for a real mass-untag ≈ `(threshold-1) × VECTOR_SYNC_SCAN_INTERVAL + 1.5 × VECTOR_SYNC_SCAN_INTERVAL`. Set `≤1` to restore immediate deletion. |
+| `VECTOR_SYNC_EMPTY_DISCOVERY_DELETE_THRESHOLD` | ⚠️ Optional | `3` | Fail-safe against a flaky/empty tag-discovery read. A scan deletes indexed points whose files a tag-discovery no longer returns; if a Nextcloud intermittently answers the systemtag `REPORT` with an empty result, that would wrongly purge (then re-index) the whole corpus each cycle. This is the number of **consecutive** scan cycles an index mode's discovery must return zero, or fewer than half of the points Qdrant holds for it (a partial read, e.g. one tagged folder's walk failing), before deletions for that mode are believed — a transient empty deletes nothing; a sustained empty or partial read (a genuine bulk untag) still deletes once the streak is reached. Worst-case deletion latency for a real mass-untag ≈ `(threshold-1) × VECTOR_SYNC_SCAN_INTERVAL + 1.5 × VECTOR_SYNC_SCAN_INTERVAL`. Set `≤1` to restore immediate deletion. |
 | `VECTOR_SYNC_PROCESSOR_WORKERS` | ⚠️ Optional | `3` | Concurrent indexing workers |
 | `VECTOR_SYNC_MAX_INDEX_FAILURES` | ⚠️ Optional | `5` | Consecutive failed **index** attempts before a document is dead-lettered instead of re-queued by the next scan (GH #1345). A hard *parse* failure at the deepest tier is terminal on its first attempt; an embedding / Qdrant / transport failure is treated as transient at first, so parking it takes this many rounds — otherwise a backend outage would drop every in-flight document. The count is per content-version (`etag` + escalation-tier signature) and is cleared by a successful index, so it bounds only *persistent* failure. Each attempt already costs the in-process retries, so the default spans roughly 5 scan cycles. Must be `>= 1`; `1` parks on the first exhausted-retry round. |
 | `VECTOR_SYNC_FAST_CONCURRENCY` | ⚠️ Optional | unset | Per-tier override for the **fast** ingest worker's concurrency. Unset inherits `VECTOR_SYNC_PROCESSOR_WORKERS`. Must be `>= 1` when set. Resolution precedence: the worker `--concurrency` flag > this tier override > `VECTOR_SYNC_PROCESSOR_WORKERS`. |
@@ -1351,6 +1460,11 @@ equivalent.** Operators who need a runtime toggle should open an issue.
 | `SEARCH_RERANK_POOL_SIZE` | ⚠️ Optional | `200` | Candidates handed to the reranker. Reranking can only reorder what retrieval supplied, so this depth — not the caller's `limit` — bounds how much it can improve; reranking only the rows a normal search returns captures little of the available gain. Treat as a ceiling rather than a starting point: under `granularity="document"` the grouped prefetch is bounded, and requesting more groups than it can fill makes Qdrant reorder the head of the result set before the reranker sees it. Never drops below the request's own over-fetch. Must be `>= 1`. |
 | `SEARCH_RERANK_TIMEOUT_SECONDS` | ⚠️ Optional | `30.0` | Per-request rerank timeout. Generous headroom rather than a target — on expiry the search returns retrieval ordering with `reranked: false` rather than failing. Must be `> 0`. |
 | `SEARCH_RERANK_MAX_CONCURRENCY` | ⚠️ Optional | `1` | Concurrent rerank calls in flight, process-wide. Bounds how many rerank requests this process keeps in flight against the reranker, so a burst of searches cannot queue unbounded work on a service that may also serve this server's embedding traffic and other callers. A client-side courtesy rather than a throughput control — raise it if yours has headroom, which a CPU cross-encoder almost certainly does not. Must be `>= 1`. |
+| `SAR_ENABLED` | ⚠️ Optional | `false` | Serve subject access request cases and redacted export (ADR-040): the `sar_case_*` tools, `/api/v1/sar/*`, the `sar.read`/`sar.write` scopes, and `sar_available: true` on `GET /api/v1/status`, which is what makes Astrolabe show its SAR page. Opt-in per deployment. Requires semantic search (`ENABLE_SEMANTIC_SEARCH`) and `EMBEDDING_GATEWAY_URL`; the server refuses to start with it set and either missing. |
+| `NER_MODEL` | ⚠️ Optional | `local/urchade/gliner_multi_pii-v1` | Name-detection model for SAR export redaction (ADR-040), addressed the gateway way (`<provider>/<model>`). Names are detected by the embedding gateway's `POST /v1/ner`, so SAR export needs `EMBEDDING_GATEWAY_URL`. |
+| `NER_TIMEOUT_SECONDS` | ⚠️ Optional | `120` | Per-request NER budget. Export runs in the background, so this only has to cover one batch on the slowest backend. A document whose detection fails is reported as failed in the archive, never exported unredacted. |
+| `NER_BATCH_SIZE` | ⚠️ Optional | `8` | Texts (up to 2,000 characters each) per `/v1/ner` request. Keep it small on a CPU backend, which must finish a batch inside the gateway's own upstream timeout; raise it (e.g. `32`) on a GPU. Must be `>= 1`. |
+| `NER_THRESHOLD` | ⚠️ Optional | `0.5` | Minimum model confidence, in `(0, 1]`, for a span to count as a person name. Lower it to raise recall; the cost is over-redaction, which is the safe direction for a disclosure. |
 
 **Deprecated variables (still functional):**
 - `VECTOR_SYNC_ENABLED` - Use `ENABLE_SEMANTIC_SEARCH` instead (will be removed in v1.0.0)
@@ -1481,7 +1595,8 @@ account with Talk disabled sees no Talk tools while their colleague does.
 - Only apps that actually publish a capability block are gated: **Notes, Tables,
   Deck, Cookbook and Talk** (`spreed`). Calendar and Contacts tools speak
   CalDAV/CardDAV and keep working with those web apps uninstalled, so they are
-  never gated; Collectives, News and Mail publish nothing to gate on.
+  never gated; Collectives, News, Mail and Shopping List publish nothing to gate
+  on.
 - Version floors follow PEP 440, so a pre-release (`1.18.0-beta.3`) sorts
   *below* the release it precedes and stays gated out.
 
@@ -1518,8 +1633,22 @@ from nextcloud_mcp_server.capabilities import require_capability
 async def deck_assign_dependent_card(ctx: Context, ...): ...
 ```
 
+Where the app publishes a feature flag, gate on that instead — it states what
+the tool needs, checked against what the instance says about itself rather than
+against a version floor someone has to look up and keep correct:
+
+```python
+@mcp.tool()
+@require_capability("spreed", feature="reactions")
+async def talk_react(ctx: Context, ...): ...
+```
+
 `app` is the OCS capability key (the app id for most apps — Talk's is `spreed`),
-and `min_version` is compared against the `version` the app advertises. Whole-app
+`min_version` is compared against the `version` the app advertises, and
+`feature` must appear in its advertised `features` list. Both may be given
+together, in which case both must hold. Each check is independently fail-open:
+an app that advertises no `version`, or no readable `features`, is not gated on
+that condition. Whole-app
 presence gates are applied automatically from `APP_CAPABILITY_KEY` in
 `nextcloud_mcp_server/server/__init__.py`; only add an app there after confirming
 it publishes a capability block, because a missing key is what closes the gate.
