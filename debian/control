@@ -81,7 +81,7 @@ Package: mcprack-mcp-server-nextcloud
 Architecture: all
 Depends:
  ${misc:Depends},
- mcprack (>= 1.5.1),
+ mcprack (>= 1.6.0),
  mcp-server-nextcloud (= ${binary:Version}),
 Description: Registers Nextcloud MCP server into mcprack catalog
  Companion package for mcp-server-nextcloud. Installing it registers
