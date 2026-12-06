@@ -1,0 +1,67 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.cbcoutinho/nextcloud-mcp-server",
+  "title": "Nextcloud MCP Server",
+  "description": "Access Nextcloud files, calendars, contacts, tasks, notes, and collaboration apps via MCP.",
+  "version": "0.199.4",
+  "websiteUrl": "https://github.com/cbcoutinho/nextcloud-mcp-server",
+  "repository": {
+    "url": "https://github.com/cbcoutinho/nextcloud-mcp-server",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "nextcloud-mcp-server",
+      "version": "0.199.4",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "NEXTCLOUD_HOST",
+          "description": "Base URL of the Nextcloud instance",
+          "isRequired": true
+        },
+        {
+          "name": "NEXTCLOUD_USERNAME",
+          "description": "Nextcloud login name",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "NEXTCLOUD_PASSWORD",
+          "description": "Nextcloud password or app password",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "NEXTCLOUD_READONLY",
+          "description": "Restrict the server to read-only tools",
+          "default": "true",
+          "choices": [
+            "true",
+            "false"
+          ]
+        }
+      ]
+    }
+  ],
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "cz.vitexsoftware.mcp": {
+        "uuid": "7f0e0e77-7d5c-4ee5-91ac-a47521931574",
+        "author": {
+          "name": "Vítězslav Dvořák",
+          "url": "https://github.com/VitexSoftware"
+        },
+        "topics": [
+          "nextcloud",
+          "cloud-collaboration",
+          "productivity"
+        ],
+        "tools": []
+      }
+    }
+  }
+}
