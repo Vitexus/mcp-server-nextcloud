@@ -24,6 +24,10 @@
           "isRequired": true
         },
         {
+          "name": "NEXTCLOUD_ENABLE_APPS",
+          "description": "Space-separated Nextcloud apps whose tools are offered, e.g. 'notes deck' (default: all)"
+        },
+        {
           "name": "NEXTCLOUD_USERNAME",
           "description": "Nextcloud login name",
           "isRequired": true,

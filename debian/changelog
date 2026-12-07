@@ -1,3 +1,10 @@
+mcp-server-nextcloud (0.199.4-3) unstable; urgency=medium
+
+  * Accept NEXTCLOUD_ENABLE_APPS (env for --enable-app) so mcprack can
+    offer only selected apps' tools per user (vitex#270).
+
+ -- Vítězslav Dvořák <info@vitexsoftware.cz>  Mon, 07 Dec 2026 17:14:35 +0100
+
 mcp-server-nextcloud (0.199.4-2) unstable; urgency=medium
 
   * Make the OTLP gRPC exporter and mistralai optional (lazy imports,

@@ -69,7 +69,9 @@ logger = logging.getLogger(__name__)
     "-e",
     multiple=True,
     type=click.Choice(sorted(AVAILABLE_APPS.keys())),
-    help="Enable specific Nextcloud app APIs. Can be specified multiple times. If not specified, all apps are enabled.",
+    envvar="NEXTCLOUD_ENABLE_APPS",
+    help="Enable specific Nextcloud app APIs. Can be specified multiple times "
+    "(or as a space-separated NEXTCLOUD_ENABLE_APPS). If not specified, all apps are enabled.",
 )
 @click.option(
     "--oauth/--no-oauth",
