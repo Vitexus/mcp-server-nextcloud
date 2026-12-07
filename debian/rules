@@ -15,6 +15,10 @@ override_dh_auto_configure:
 	# (not src/), per [tool.uv.build-backend] module-root = "" upstream.
 	sed -i 's/requires = \["uv_build.*"\]/requires = ["hatchling"]/' pyproject.toml
 	sed -i 's/build-backend = "uv_build"/build-backend = "hatchling.build"/' pyproject.toml
+	# The OTLP gRPC exporter is optional (lazy import in observability/tracing.py)
+	# and not installable from repo.vitexsoftware.com; keep it out of the
+	# generated ${python3:Depends} (it is listed in Suggests instead).
+	sed -i '/"opentelemetry-exporter-otlp-proto-grpc/d' pyproject.toml
 	printf '\n[tool.hatch.build.targets.wheel]\npackages = ["nextcloud_mcp_server"]\n' >> pyproject.toml
 	dh_auto_configure
 

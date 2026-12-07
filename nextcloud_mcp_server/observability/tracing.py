@@ -16,7 +16,6 @@ from importlib.metadata import version
 from typing import Any
 
 from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.logging import LoggingInstrumentor
 from opentelemetry.propagate import extract
 from opentelemetry.sdk.resources import Resource
@@ -79,6 +78,12 @@ def setup_tracing(
             # unconditionally — as this did — overrides that, so an https://
             # endpoint was still dialled in plaintext and every export failed
             # with StatusCode.UNAVAILABLE against a TLS collector.
+            # Imported lazily: the gRPC exporter is optional (Debian: Suggests) and
+            # only needed when an OTLP endpoint is configured.
+            from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (  # noqa: PLC0415
+                OTLPSpanExporter,
+            )
+
             insecure = None if otlp_verify_ssl is None else not otlp_verify_ssl
             otlp_exporter = OTLPSpanExporter(endpoint=otlp_endpoint, insecure=insecure)
             span_processor = BatchSpanProcessor(otlp_exporter)

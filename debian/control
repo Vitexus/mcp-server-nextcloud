@@ -51,14 +51,16 @@ Depends:
  python3-opentelemetry-instrumentation-asgi,
  python3-opentelemetry-instrumentation-httpx,
  python3-opentelemetry-instrumentation-logging,
- python3-opentelemetry-exporter-otlp-proto-grpc,
  python3-jinja2,
  python3-markdownify,
  python3-pymupdf,
  python3-openai,
  python3-dynaconf,
- python3-mistralai,
+ python3-pkg-resources,
  python3-sqlalchemy,
+Suggests:
+ python3-opentelemetry-exporter-otlp-proto-grpc,
+ python3-mistralai,
 Provides: nextcloud-mcp-server
 Replaces: nextcloud-mcp-server (<< 0.129.9~)
 Breaks: nextcloud-mcp-server (<< 0.129.9~)

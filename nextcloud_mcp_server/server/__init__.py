@@ -40,6 +40,20 @@ AVAILABLE_APPS: dict[str, Callable[[MCPServer], None]] = {
     "shopping_list": configure_shopping_list_tools,
 }
 
+
+def _caldav_async_available() -> bool:
+    """caldav >= 3 (``caldav.aio``) is optional in the Debian build."""
+    try:
+        import caldav.aio  # noqa: F401, PLC0415
+    except ImportError:
+        return False
+    return True
+
+
+if not _caldav_async_available():
+    # Without caldav >= 3 the calendar/tasks tools cannot work; do not offer them.
+    AVAILABLE_APPS.pop("calendar")
+
 # App name → the key it publishes on /ocs/v2.php/cloud/capabilities, for apps
 # whose absence should hide their tools. Verified against each app's
 # Capabilities.php; an app missing from this map is NEVER gated, because

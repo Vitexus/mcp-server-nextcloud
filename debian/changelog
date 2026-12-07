@@ -1,3 +1,15 @@
+mcp-server-nextcloud (0.199.4-2) unstable; urgency=medium
+
+  * Make the OTLP gRPC exporter and mistralai optional (lazy imports,
+    Suggests) so the package installs from repo.vitexsoftware.com;
+    needed for the mcprack Nextcloud backend (vitex#270).
+  * Make caldav >= 3 (calendar/tasks tools) and langchain-text-splitters
+    optional: without them the calendar app is not offered and message
+    splitting falls back to separator positions.
+  * Depend on python3-pkg-resources (needed by dynaconf in trixie).
+
+ -- Vítězslav Dvořák <info@vitexsoftware.cz>  Mon, 07 Dec 2026 14:24:11 +0100
+
 mcp-server-nextcloud (0.199.4-1) unstable; urgency=medium
 
   * New upstream version 0.199.4

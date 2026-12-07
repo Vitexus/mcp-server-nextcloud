@@ -7,7 +7,6 @@ import httpx
 from ..config import get_settings
 from .base import Provider
 from .bedrock import BedrockProvider
-from .mistral import MistralProvider
 from .ollama import OllamaProvider
 from .openai import OpenAIProvider
 from .simple import SimpleProvider
@@ -110,6 +109,8 @@ def create_provider() -> Provider:
             settings.mistral_base_url or "default",
             settings.mistral_embedding_model,
         )
+        from .mistral import MistralProvider  # noqa: PLC0415 -- optional mistralai SDK
+
         return MistralProvider(
             api_key=settings.mistral_api_key,
             base_url=settings.mistral_base_url,

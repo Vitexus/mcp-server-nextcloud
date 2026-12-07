@@ -23,8 +23,6 @@ import logging
 import re
 from typing import Final
 
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-
 logger = logging.getLogger(__name__)
 
 # Break preference, most structural first. Regexes, because the heading and
@@ -209,6 +207,21 @@ def _prefix_width(part_prefix_template: str | None, total: int) -> int:
 
 def _candidate_offsets(text: str, budget: int) -> list[int]:
     """Offsets in ``text`` that the boundary rules consider legal cut points."""
+    try:
+        from langchain_text_splitters import (  # noqa: PLC0415
+            RecursiveCharacterTextSplitter,
+        )
+    except ImportError:
+        # langchain-text-splitters is optional in the Debian build: fall back to
+        # the separator positions themselves (plus any whitespace) as cut points.
+        return sorted(
+            {
+                match.start()
+                for pattern in (*_SEPARATORS[:-1], r"\s")
+                for match in re.finditer(pattern, text)
+                if match.start() > 0
+            }
+        )
     splitter = RecursiveCharacterTextSplitter(
         separators=list(_SEPARATORS),
         is_separator_regex=True,

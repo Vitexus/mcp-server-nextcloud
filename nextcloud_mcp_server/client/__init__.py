@@ -16,7 +16,10 @@ from httpx import (
 from ..controllers.notes_search import NotesSearchController
 from ..http import nextcloud_httpx_transport
 from .base import STREAMING_REQUEST_EXTENSION
-from .calendar import CalendarClient
+try:
+    from .calendar import CalendarClient
+except ImportError:  # caldav >= 3 (caldav.aio) is optional in the Debian build
+    CalendarClient = None
 from .collectives import CollectivesClient
 from .contacts import ContactsClient
 from .cookbook import CookbookClient
@@ -178,12 +181,16 @@ class NextcloudClient:
         # CalendarClient takes raw credentials so caldav (which uses niquests as
         # its preferred backend in v3.x) builds a backend-compatible auth object
         # itself — passing httpx.BasicAuth here breaks under niquests (#731).
-        self.calendar = CalendarClient(
-            base_url,
-            username,
-            auth_username=auth_username,
-            password=password,
-            token=token,
+        self.calendar = (
+            CalendarClient(
+                base_url,
+                username,
+                auth_username=auth_username,
+                password=password,
+                token=token,
+            )
+            if CalendarClient is not None
+            else None
         )
         self.contacts = ContactsClient(self._client, username)
         self.cookbook = CookbookClient(self._client, username)
@@ -460,4 +467,5 @@ class NextcloudClient:
     async def close(self):
         """Close the HTTP client and CalDAV client."""
         await self._client.aclose()
-        await self.calendar.close()
+        if self.calendar is not None:
+            await self.calendar.close()
