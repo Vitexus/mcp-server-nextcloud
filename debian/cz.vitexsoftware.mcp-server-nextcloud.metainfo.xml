@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="console-application">
+  <id>cz.vitexsoftware.mcp-server-nextcloud</id>
+  <metadata_license>FSFAP</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <name>Nextcloud MCP Server</name>
+  <summary>Model Context Protocol server for Nextcloud integration</summary>
+  <description>
+    <p>
+      Nextcloud MCP Server implements the Model Context Protocol so that AI
+      assistants and LLM-based agents can interact with a Nextcloud instance
+      through a secure API.
+    </p>
+    <p>
+      It exposes tools across Nextcloud apps including Notes, Calendar,
+      Contacts, Files (WebDAV), Deck, Cookbook, Tables, Sharing, News, Mail,
+      Collectives, Talk, and Shopping List.
+    </p>
+    <ul>
+      <li>Full CRUD operations for supported Nextcloud apps</li>
+      <li>File access and document processing over WebDAV</li>
+      <li>Optional semantic search with a vector database and embedding service</li>
+      <li>Supports stdio and streamable-http transports</li>
+    </ul>
+  </description>
+  <icon type="stock">utilities-terminal</icon>
+  <categories>
+    <category>Network</category>
+    <category>Office</category>
+    <category>Utility</category>
+  </categories>
+  <provides>
+    <binary>nextcloud-mcp-server</binary>
+  </provides>
+  <url type="homepage">https://github.com/cbcoutinho/nextcloud-mcp-server</url>
+  <url type="bugtracker">https://github.com/cbcoutinho/nextcloud-mcp-server/issues</url>
+  <url type="vcs-browser">https://github.com/Vitexus/mcp-server-nextcloud</url>
+  <developer id="cz.vitexsoftware">
+    <name>Vitezslav Dvorak</name>
+  </developer>
+  <releases>
+    <release version="0.199.4" date="2026-12-07">
+      <description>
+        <p>Packaged release with Nextcloud MCP tools for notes, calendar, contacts, files, deck, cookbook, tables, sharing, news, mail, collectives, talk, and shopping list.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -1,1 +1,2 @@
 server.json usr/share/mcp-server-nextcloud/
+debian/cz.vitexsoftware.mcp-server-nextcloud.metainfo.xml usr/share/metainfo/
